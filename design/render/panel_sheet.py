@@ -1,0 +1,101 @@
+# One continuous thin glass sheet over the whole panel; the bezel is a raised, molded bump in that sheet.
+import numpy as np, sys
+from scipy.ndimage import gaussian_filter, map_coordinates
+from PIL import Image
+S=2; IW,IH=1200,640; W,H=IW*S,IH*S
+y,x=np.mgrid[0:H,0:W].astype(np.float64)/S
+hexc=lambda s:np.array([int(s[i:i+2],16)/255 for i in (1,3,5)])
+def sdrr(cx,cy,hx,hy,r):
+    qx=np.abs(x-cx)-hx+r; qy=np.abs(y-cy)-hy+r
+    return np.hypot(np.maximum(qx,0),np.maximum(qy,0))+np.minimum(np.maximum(qx,qy),0)-r
+def normals(h):
+    gy,gx=np.gradient(h,1.0/S); n=np.dstack([-gx,-gy,np.ones_like(h)]); return n/np.linalg.norm(n,axis=2,keepdims=True)
+def nrm(a): a=np.array(a,float); return a/np.linalg.norm(a)
+def ramp(stops,t):
+    t=np.clip(t,0,1); out=np.zeros(t.shape+(3,))
+    for i in range(len(stops)-1):
+        (a,ca),(b,cb)=stops[i],stops[i+1]; m=(t>=a)&(t<=b); f=((t-a)/(b-a))[m][:,None]; out[m]=hexc(ca)*(1-f)+hexc(cb)*f
+    return out
+
+# ---- layout
+PX,PY,PW,PH=20,16,1160,600; PR=58           # the whole panel (sheet edge)
+cx,cy=PX+PW/2,PY+PH/2
+CHX,CHY,CR=499,229,45                        # bezel centre line (half sizes, corner radius)
+WB,A=28.0,22.0                               # bump half-width scale and height
+dp=sdrr(cx,cy,PW/2,PH/2,PR); tp=np.clip(-dp,0,None); inP=dp<0
+dc=sdrr(cx,cy,CHX,CHY,CR)                    # signed distance to the bezel centre line
+HOLE=(CHX-WB*1.5, CHY-WB*1.5, 14)            # screen: just inside where the bump has faded out
+dh=sdrr(cx,cy,HOLE[0],HOLE[1],HOLE[2]); inHole=dh<0
+
+# ---- under the glass: satin lilac-white plate etched with dense contours
+rng=np.random.default_rng(23); Fz=np.zeros_like(x)
+for _ in range(10):
+    hx,hy=rng.uniform(-80,IW+80),rng.uniform(-80,IH+80); s=rng.uniform(90,230); a=rng.uniform(-1,1.4)
+    Fz+=a*np.exp(-((x-hx)**2+(y-hy)**2)/(2*s*s))
+Fz+=0.08*np.sin(x/180+1.0)*np.cos(y/140+2.0)
+Fz=(Fz-Fz.min())/(Fz.max()-Fz.min())
+L=120; g=Fz*L-np.floor(Fz*L)
+gyF,gxF=np.gradient(Fz*L,1.0/S); grad=np.hypot(gxF,gyF)+1e-6
+dist=np.minimum(g,1-g)/grad
+major=(np.floor(Fz*L+0.5)%5==0)
+groove=np.exp(-(dist/np.where(major,0.75,0.5))**2)
+plate=ramp([(0,'#E2DAF0'),(0.5,'#F4F1FA'),(1,'#FFFFFF')],np.clip(1-(y-PY)/PH*0.55,0,1))
+plate*=(1-np.where(major,0.28,0.18)*groove)[...,None]
+plate=plate*(1-0.10*groove)[...,None]+hexc('#6B3FC2')*(0.10*groove)[...,None]
+
+# ---- the sheet: thin everywhere, a smooth molded bump for the bezel, rounded at the panel's edge
+EB=10.0
+edge=EB*np.sqrt(1-(1-np.minimum(tp/EB,1))**2)            # rounded sheet edge
+bump=A*np.exp(-(np.abs(dc)/WB)**4)
+T0=1.6                                                  # sheet thickness
+h=np.where(inP,edge*0.25+bump,0.0)
+thick=np.where(inP,T0+bump*1.9,0.0)
+n=normals(h); nx,ny,nz=n[...,0],n[...,1],n[...,2]
+
+# refraction of the plate through the sheet (screen area is left for the live screen beneath)
+k=0.95
+sy=(y+ny*thick*k)*S; sx=(x+nx*thick*k)*S
+refr=np.dstack([map_coordinates(plate[...,c],[sy,sx],order=1,mode='nearest') for c in range(3)])
+absorb=np.array([0.0105,0.0245,0.0040])                  # royal purple: greens absorbed most
+body=refr*np.exp(-thick[...,None]*absorb[None,None,:])+hexc('#6B3FC2')*(0.06*np.clip(bump/A,0,1))[...,None]
+
+# reflections: a finite-distance camera, so flat glass reflects a gently varying studio
+D=1700.0
+vx,vy,vz=(x-cx)/D,(y-cy)/D,np.ones_like(x); vl=np.sqrt(vx*vx+vy*vy+vz*vz); vx,vy,vz=vx/vl,vy/vl,vz/vl
+dot=nx*vx+ny*vy+nz*vz
+rx,ry,rz=2*dot*nx-vx,2*dot*ny-vy,2*dot*nz-vz
+u,v=rx,-ry
+env=0.55+0.45*np.clip((v+0.10)/0.75,0,1)
+env-=0.55*np.exp(-((v+0.16)/0.07)**2)
+env+=0.60*np.exp(-(((u+0.45)/0.20)**2+((v-0.55)/0.13)**2))
+env+=0.40*np.exp(-(((u-0.60)/0.16)**2+((v-0.30)/0.18)**2))
+env+=1.10*np.exp(-((v-0.42)/0.06)**2)+0.85*np.exp(-((u+0.42)/0.06)**2)
+env=np.clip(env,0,1.6)
+F=np.clip((0.04+0.96*(1-np.clip(dot,0,1))**5)*1.6,0,0.9)
+# a broad window reflection sweeping diagonally across the whole sheet (sells the flat glass)
+sweep=np.exp(-(((x-y*0.55)-430)/150)**2)*0.10+np.exp(-(((x-y*0.55)-760)/40)**2)*0.07
+refl=np.dstack([env*0.97,env*0.98,env])
+glass=body*(1-F[...,None])+refl*F[...,None]+sweep[...,None]
+glass*=(1-0.40*np.clip((1-nz)*1.8,0,1)**2)[...,None]
+def spec(Ld,p):
+    Hh=nrm(nrm(Ld)+np.array([0,0,1.0])); return np.clip(nx*Hh[0]+ny*Hh[1]+nz*Hh[2],0,1)**p
+glass+=(0.95*spec([-0.45,-0.65,0.62],260)+0.45*spec([0.6,-0.35,0.72],120))[...,None]
+# bright rim where the sheet's rounded edge catches the light
+rim=np.exp(-((tp-2.0)/1.6)**2)*inP
+glass+=(0.35*rim*np.clip(0.4+(-(y-cy)/PH),0,1))[...,None]
+glass=np.clip(glass,0,1)
+
+# page with the panel's soft shadow
+page=np.ones((H,W,3))
+shadow=gaussian_filter(np.roll(inP.astype(float),int(14*S),axis=0),12*S)*0.28
+page=page*(1-shadow[...,None])+hexc('#2E1660')*(shadow*0.25)[...,None]
+img=np.where(inP[...,None],glass,page)
+alpha=np.where(inHole,0.0,1.0)
+Image.fromarray((np.dstack([img,alpha])*255+0.5).astype(np.uint8),'RGBA').save('sheet-base.png',optimize=True)
+
+# overlay for the screen: the same sheet's reflections, as a see-through white layer
+ov=np.clip(F*env*0.9+sweep*1.0,0,0.6)*inHole
+ov_rgb=np.ones((H,W,3))
+Image.fromarray((np.dstack([ov_rgb,ov])*255+0.5).astype(np.uint8),'RGBA').save('sheet-overlay.png',optimize=True)
+hx_,hy_,hr_=HOLE
+print('hole', round(cx-hx_,1), round(cy-hy_,1), round(2*hx_,1), round(2*hy_,1), hr_)

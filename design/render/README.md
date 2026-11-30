@@ -10,3 +10,5 @@ contact shadows, and a satin faceplate with constant-width etched contour lines.
 Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq2HKRbsEsvUkG3to
 
 `panel_glass_purple.py`: the chosen direction (30 Nov): royal-purple glass (#6B3FC2) on a lilac-white etched faceplate → `glass-purple.png`.
+
+`panel_sheet.py`: current direction (30 Nov). One continuous thin glass sheet over the whole panel; the bezel is a molded rise in it (no seam, no cast shadow), tinted royal purple by thickness; the plate refracts through. Writes `sheet-base.png` (screen hole transparent) and `sheet-overlay.png` (the sheet's reflections over the live screen).
