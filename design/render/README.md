@@ -30,3 +30,8 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
 - `board_lights.py` builds the Empty / Band added / Power-on boards: black anodised knobs in a dock at the bottom of
   the screen. With no bands, the bezel and the dock border are dark. The first node switches both on: the node pops
   in, then the lit layers fade up with a small flicker (about 400 ms in the plugin).
+
+## Step 3b: separate knob dock
+- `panel_sheet_dock.py`: the same glass sheet, taller (1200 × 910), with two molded neon tubes: the analyzer bezel and
+  a separate dock window below it (914 × 96). `LIGHT` and `DLIGHT` switch the two tubes independently.
+- `board_dock.py` builds the off / on / power-on boards for this layout (run after `board_lights.py`'s helpers).
