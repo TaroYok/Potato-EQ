@@ -14,3 +14,12 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
 `panel_sheet.py`: current direction (30 Nov). One continuous thin glass sheet over the whole panel; the bezel is a molded rise in it (no seam, no cast shadow), tinted royal purple by thickness; the plate refracts through. Writes `sheet-base.png` (screen hole transparent) and `sheet-overlay.png` (the sheet's reflections over the live screen).
 
 `panel_sheet_dark.py`: current direction (30 Nov): the one glass sheet in smoked black with a neon violet (#A23CFF) bezel that glows and blooms; light etched contours. Writes `sheet-dark-base.png` + `sheet-dark-overlay.png`.
+
+## Step 2: nodes, knobs, band module
+- `nodes.py`: glass bead nodes (one PNG per band colour). Transparent centre so the curve shows through,
+  dark refractive edge, bright rim, a crescent of focused light inside the lower edge and a soft window reflection.
+- `knobs.py`: ultra-thin CNC knob faces (brushed aluminium and black anodised), with lathe grooves, radial sheen,
+  a spindle dimple and a diamond-cut chamfer. No pointer is baked in: the pointer and value ring are drawn live,
+  so the lighting stays fixed while the value turns. (Its bead() is the older plastic-looking version; use nodes.py.)
+- `board_nodes_knobs_module.py`: builds the two canvas boards (Nodes and knobs, Band module). Run it from the canvas
+  working folder; it reuses the grid helpers from the earlier board scripts.
