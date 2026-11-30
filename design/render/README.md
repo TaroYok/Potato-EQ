@@ -91,3 +91,13 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
   refraction on the tube flanks and the glass edge (peak only). The tube mostly hides the pattern beneath it.
 - Renders: topography `BLADE=0.45 METALTOPO=1`, soft pearl `PEARLTEX=pearl-tex-softer.png PEARL=0.9`; rest
   `LIGHT=0.88 METALREFL=0.3`, peak `LIGHT=1 METALREFL=1 GLINT=1`. `board_themes_metal.py` builds the two boards.
+
+## Step 9: loudness meter window
+- `panel_sheet_meter.py`: the panel widened to 1454 × 820. The neon tube wraps three windows: analyzer (914 × 374),
+  knob dock (914 × 96) and a meter column on the right (170 × 554, at x 1141, y 129). The tube's old right edge is
+  now a shared vertical bar with flush joins. Same theme and pump variables as `panel_sheet_merged.py`.
+- `board_meter.py` builds the meter boards. The meter has a LUFS / dB switch.
+  - LUFS: integrated loudness as a big number; M, S and TP bars on a 0 to −36 scale with white peak-hold lines; a dashed
+    target line labelled in the scale; Range and True peak readouts; a target menu (−14 LUFS).
+  - dB: input and output L/R bars on 0 to −60; in/out peak readouts; a ballistics menu (Peak and RMS).
+  - Anything over the warning level is drawn hatched as well as brighter, so it isn't colour alone.
