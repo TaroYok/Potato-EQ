@@ -52,9 +52,29 @@ if BLADE>0:   # subtle marbled-blade texture in the black plate, under the etche
     tex=np.asarray(Image.open('blade-tex.png').convert('RGB').resize((W,H)),dtype=np.float64)/255
     plate=plate*(1-BLADE)+np.maximum(plate,tex)*BLADE
 PEARL=float(_os.environ.get('PEARL','0'))
+METALREFL=float(_os.environ.get('METALREFL','0'))   # how much of the tube's light the metal reflects (pump: rest < peak)
+METALTOPO=_os.environ.get('METALTOPO','0')=='1'      # topography lines as metal instead of flat etched lilac
+# direction from each point toward the tube, and how much tube light reaches it
+gyd,gxd=np.gradient(dc,1.0/S); gl=np.hypot(gxd,gyd)+1e-6; tx,ty=-gxd/gl,-gyd/gl
+reach=np.exp(-np.maximum(dc-WB*0.9,0)/85.0)
+TUBECOL=hexc('#A23CFF')*0.85+hexc('#E6C8FF')*0.35
+Ldir=np.array([-0.55,-0.83])                          # studio key light, top left, in the plane
 if PEARL>0:   # black pearl finish replaces the plate and its etched contours
     ptex=np.asarray(Image.open(_os.environ.get('PEARLTEX','pearl-tex.png')).convert('RGB').resize((W,H)),dtype=np.float64)/255
     plate=ptex*PEARL
+    lum=ptex.mean(2); metal=np.clip((lum-0.06)/0.22,0,1)
+    hm=gaussian_filter(lum,1.5*S); gyh,gxh=np.gradient(hm); gh=np.hypot(gxh,gyh)+1e-6; mx,my=gxh/gh,gyh/gh
+    face=np.clip(-(mx*tx+my*ty),0,1)                  # metal slopes that face the tube catch it
+    plate+=TUBECOL*(METALREFL*0.55*metal*reach*(0.25+0.75*face**2))[...,None]
+elif METALTOPO:
+    # metal lines: brightness follows how each line faces the light, like machined/engraved metal
+    lx,ly=gxF/grad,gyF/grad                             # across-line direction
+    key=np.abs(lx*Ldir[0]+ly*Ldir[1])**3
+    tube=np.abs(lx*tx+ly*ty)**2
+    w=np.where(major,1.0,0.7)*groove
+    metalc=hexc('#2E2A3E')+(hexc('#B4ABCF')-hexc('#2E2A3E'))*(0.12+0.88*key)[...,None]
+    plate=plate*(1-w[...,None]*0.7)+metalc*(w*0.7)[...,None]
+    plate+=TUBECOL*(METALREFL*0.32*w*reach**1.6*(0.15+0.85*tube**2))[...,None]
 else:
     plate+=hexc('#9C86D9')*(np.where(major,0.30,0.17)*groove)[...,None]
 
@@ -75,9 +95,9 @@ refr=np.dstack([map_coordinates(plate[...,c],[sy,sx],order=1,mode='nearest') for
 absorb=np.array([0.012,0.030,0.004])
 body=refr*np.exp(-thick[...,None]*absorb[None,None,:])
 glow=np.clip(bump/A,0,1)
-if PEARL>0:   # the tube is solid glowing glass: the finish beneath shouldn't show through it
-    occ=np.clip(glow*1.25,0,1)**0.9
-    body=body*(1-0.92*occ)[...,None]+hexc('#0B0714')*(0.92*occ)[...,None]
+if PEARL>0 or METALTOPO:   # the tube is solid glowing glass: the finish beneath mostly doesn't show through it
+    occ=np.clip(glow*1.25,0,1)**0.9; OK_=0.92 if PEARL>0 else 0.7
+    body=body*(1-OK_*occ)[...,None]+hexc('#0B0714')*(OK_*occ)[...,None]
 crestline=np.exp(-(np.minimum(np.abs(dc),np.abs(dc2))/(WB*0.45))**2)
 import os
 LIGHT=float(os.environ.get('LIGHT','1')); DLIGHT=float(os.environ.get('DLIGHT',os.environ.get('LIGHT','1'))); SUF=os.environ.get('SUF','')
@@ -112,6 +132,10 @@ glass+=(0.35*rim*np.clip(0.4+(-(y-cy)/PH),0,1))[...,None]
 lit=np.clip(bump/A,0,1)*LMAP
 bloom=gaussian_filter(lit,10*S)*0.55+gaussian_filter(lit,28*S)*0.35
 glass+=hexc('#A24BFF')*(bloom*(1-np.clip(bump/A*1.3,0,1)))[...,None]
+GLINT=float(_os.environ.get('GLINT','0'))   # light refracting in the glass on peaks: flanks of the tube and the sheet's edge
+if GLINT>0:
+    flank=np.clip((1-nz)*3.0,0,1)**1.5*np.exp(-np.maximum(dc-WB*1.6,0)/30.0)*(1-np.clip(bump/A,0,1))
+    glass+=TUBECOL*(GLINT*(0.22*flank+0.14*rim))[...,None]
 glass=np.clip(glass,0,1)
 
 # page with the panel's soft shadow

@@ -28,17 +28,19 @@ blue,violet,mag=hexc('#2338E8'),hexc('#7B2FE6'),hexc('#C23BC8')
 tint=np.where(hue[...,None]<0.5, blue+(violet-blue)*(hue[...,None]*2), violet+(mag-violet)*((hue[...,None]-0.5)*2))
 # mostly black: colour only lives in the bright bands, the rest falls to deep black-violet
 amt=gaussian_filter(band,1.5)**2.6
-tint=tint*0.6+hexc('#5A4A86')*0.4               # softer, less saturated colour
-col=hexc('#0B0912')+(tint*0.50)*amt[...,None]+hexc('#1A1028')*(1-amt)[...,None]*0.55
+import os
+MIX=float(os.environ.get('PT_MIX','0.4')); TA=float(os.environ.get('PT_TINT','0.50')); SP=float(os.environ.get('PT_SPEC','0.20'))
+tint=tint*(1-MIX)+hexc('#5A4A86')*MIX               # softer, less saturated colour
+col=hexc('#0B0912')+(tint*TA)*amt[...,None]+hexc('#1A1028')*(1-amt)[...,None]*0.55
 # polished metal: treat the marble as height and light it, plus pearly sheen streaks
 hgt=gaussian_filter(band,2.0)
 gy,gx=np.gradient(hgt); nrm=np.dstack([-gx*28,-gy*28,np.ones_like(gx)]); nrm/=np.linalg.norm(nrm,axis=2,keepdims=True)
 L=np.array([-0.45,-0.6,0.66]); L/=np.linalg.norm(L); Hh=L+np.array([0,0,1]); Hh/=np.linalg.norm(Hh)
 spec=np.clip((nrm*Hh).sum(2),0,1)**60
-col+=(np.array([0.85,0.80,1.0])*spec*0.55*np.clip(amt*1.4,0,1))[...,None] if False else np.array([0.85,0.80,1.0])*(spec*0.20*np.clip(amt*1.4,0,1))[...,None]
+col+=(np.array([0.85,0.80,1.0])*spec*0.55*np.clip(amt*1.4,0,1))[...,None] if False else np.array([0.85,0.80,1.0])*(spec*SP*np.clip(amt*1.4,0,1))[...,None]
 fine=np.clip(np.sin(m*9.0)*0.5+0.5,0,1)**8*amt*0.10          # thin bright filaments inside the bands
 col+=(tint*0.6+0.4)*fine[...,None]
 col=np.clip(col,0,1)
-Image.fromarray((col*255+0.5).astype(np.uint8)).save('pearl-tex-soft.png')
-Image.fromarray((col*255+0.5).astype(np.uint8)).resize((1200,820)).save('pearl-tex-soft-preview.jpg',quality=88)
+Image.fromarray((col*255+0.5).astype(np.uint8)).save(os.environ.get('PT_OUT','pearl-tex-soft.png'))
+Image.fromarray((col*255+0.5).astype(np.uint8)).resize((1200,820)).save(os.environ.get('PT_OUT','pearl-tex-soft.png').replace('.png','-preview.jpg'),quality=88)
 print('ok')

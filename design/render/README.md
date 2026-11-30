@@ -82,3 +82,12 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
 - Numbers have no drop shadow. They're tinted with a pale version of the band colour, with a hairline light edge
   above and dark edge below, so they read as pressed into the glass. Selected = thin band-colour ring with a soft glow.
 - `board_nodes_refined.py` builds the nodes board and both theme boards with the refined nodes.
+
+## Step 8: smaller nodes, softer pearl, reflective metal
+- Nodes display at 0.8× (about 21 px across); numbers scale with them (about 10 px).
+- Softer pearl: `PT_MIX=0.55 PT_TINT=0.42 PT_SPEC=0.14 PT_OUT=pearl-tex-softer.png python3 pearl_texture.py`.
+- Topography lines are metal (`METALTOPO=1`): brightness follows how each line faces the key light, like machined metal.
+- Pump reflections: `METALREFL` sets how much tube light the metal catches (rest 0.3, peak 1.0) and `GLINT=1` adds soft
+  refraction on the tube flanks and the glass edge (peak only). The tube mostly hides the pattern beneath it.
+- Renders: topography `BLADE=0.45 METALTOPO=1`, soft pearl `PEARLTEX=pearl-tex-softer.png PEARL=0.9`; rest
+  `LIGHT=0.88 METALREFL=0.3`, peak `LIGHT=1 METALREFL=1 GLINT=1`. `board_themes_metal.py` builds the two boards.
