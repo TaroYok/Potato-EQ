@@ -69,3 +69,9 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
   and 300 ms release, and fades the peak layer over the resting one by that amount. The spectrum swells a few percent
   with it. Off when reduced motion is requested.
 - `board_themes_pump.py` builds the four Step 6 boards (two static themes, two looping pump previews).
+
+## Step 6b: the two themes (correction)
+- The two themes are **Topography** (contour lines plus the faint blade marble: `BLADE=0.45`) and
+  **Soft black pearl** (`PEARLTEX=pearl-tex-soft.png PEARL=0.9`). The bold black pearl is not a theme.
+- Both use the flush tube joins, resting neon `LIGHT=0.88`, and the soft light pump (peak layer `LIGHT=1.0`) by default.
+- `board_themes_final.py` builds the two theme boards.
