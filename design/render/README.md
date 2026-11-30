@@ -1,0 +1,9 @@
+# Rendered 3D parts (redesign 2: K-design × Y2K, white and ocean green)
+
+`panel.py` renders the analyzer's green-chrome tube bezel on an etched topographic faceplate:
+height field → normals → studio chrome environment lookup, two specular lights, fresnel rim,
+contact shadows, and a satin faceplate with constant-width etched contour lines.
+`python3 panel.py` → `panel.png` (2× retina, screen hole transparent); `python3 panel.py irid` adds a faint thin-film sheen.
+`bezel.py` is the earlier experiment with contours embossed into the tube itself (rejected: read as scratches).
+
+Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq2HKRbsEsvUkG3to
