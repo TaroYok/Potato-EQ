@@ -2,7 +2,7 @@
 
 This redesign was set aside on 30 Nov 2026 in favour of a new direction (K-design / Y2K futurism).
 Nothing here is used by the current plugin. The full code lives on the branch
-`archive/aero-redesign-2026-11` and the tag `aero-redesign-2026-11` (commit 4842547); PR #6 holds the history.
+`archive-aero-redesign-2026-11` (last code change: commit 4842547); PR #6 holds the history.
 The layout drafts (Studio, Rack, Tabs, Dock) are on the design canvas
 "Potato EQ makeover drafts": https://claude.ai/artifact/QMbJ9geq2KcCDv6rcWjDck
 
