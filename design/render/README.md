@@ -8,3 +8,5 @@ contact shadows, and a satin faceplate with constant-width etched contour lines.
 `bezel.py` is the earlier experiment with contours embossed into the tube itself (rejected: read as scratches).
 
 Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq2HKRbsEsvUkG3to
+
+`panel_glass_purple.py`: the chosen direction (30 Nov): royal-purple glass (#6B3FC2) on a lilac-white etched faceplate → `glass-purple.png`.
