@@ -12,3 +12,5 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
 `panel_glass_purple.py`: the chosen direction (30 Nov): royal-purple glass (#6B3FC2) on a lilac-white etched faceplate → `glass-purple.png`.
 
 `panel_sheet.py`: current direction (30 Nov). One continuous thin glass sheet over the whole panel; the bezel is a molded rise in it (no seam, no cast shadow), tinted royal purple by thickness; the plate refracts through. Writes `sheet-base.png` (screen hole transparent) and `sheet-overlay.png` (the sheet's reflections over the live screen).
+
+`panel_sheet_dark.py`: current direction (30 Nov): the one glass sheet in smoked black with a neon violet (#A23CFF) bezel that glows and blooms; light etched contours. Writes `sheet-dark-base.png` + `sheet-dark-overlay.png`.
