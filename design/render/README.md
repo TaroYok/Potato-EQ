@@ -75,3 +75,10 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
   **Soft black pearl** (`PEARLTEX=pearl-tex-soft.png PEARL=0.9`). The bold black pearl is not a theme.
 - Both use the flush tube joins, resting neon `LIGHT=0.88`, and the soft light pump (peak layer `LIGHT=1.0`) by default.
 - `board_themes_final.py` builds the two theme boards.
+
+## Step 7: refined glass nodes
+- `nodes_refined.py` (writes `node3-<colour>.png`): about half see-through in the middle, colour held in the rim,
+  a soft light crescent inside the lower edge, a small soft window reflection, a tiny point highlight and a faint halo.
+- Numbers have no drop shadow. They're tinted with a pale version of the band colour, with a hairline light edge
+  above and dark edge below, so they read as pressed into the glass. Selected = thin band-colour ring with a soft glow.
+- `board_nodes_refined.py` builds the nodes board and both theme boards with the refined nodes.
