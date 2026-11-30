@@ -60,3 +60,12 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
 - `pearl_texture.py` now writes the softer finish (`pearl-tex-soft.png`): lifted blacks for lower contrast, colour
   mixed 40% toward muted violet-grey, sheen and filaments at about 40% of before.
 - Render with `PEARLTEX=pearl-tex-soft.png PEARL=0.9`. `board_pearl_soft.py` builds the Step 5b boards.
+
+## Step 6: two themes, dimmer neon, light pump
+- Themes kept: **Black pearl** (`PEARL=0.7`, `pearl-tex.png`) and **Soft black pearl** (`PEARL=0.9`,
+  `PEARLTEX=pearl-tex-soft.png`).
+- Resting neon is `LIGHT=0.88`; the old `LIGHT=1.0` render is the peak layer.
+- Light pump: the plugin follows the output's peak envelope above a threshold (around -6 dBFS) with about 15 ms attack
+  and 300 ms release, and fades the peak layer over the resting one by that amount. The spectrum swells a few percent
+  with it. Off when reduced motion is requested.
+- `board_themes_pump.py` builds the four Step 6 boards (two static themes, two looping pump previews).
