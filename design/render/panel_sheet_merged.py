@@ -28,7 +28,7 @@ dp=sdrr(PX+PW/2,PY+PH/2,PW/2,PH/2,PR); tp=np.clip(-dp,0,None); inP=dp<0
 dout=np.abs(sdrr(cx,OCY,CHX,OHY,CR))
 dseg=np.hypot(np.maximum(np.abs(x-cx)-CHX,0),y-YDIV)
 KS=18.0; hmix=np.clip(0.5+0.5*(dseg-dout)/KS,0,1)
-dc=dout*hmix+dseg*(1-hmix)-KS*hmix*(1-hmix)   # smooth union: the bar flows into the outer tube
+dc=np.minimum(dout,dseg)                     # flush join: the bar meets the outer tube with no swelling
 dc2=dc
 HOLE=(CHX-WB*1.5, CHY-WB*1.5, 14)            # screen: just inside where the bump has faded out
 dh=sdrr(cx,cy,HOLE[0],HOLE[1],HOLE[2]); dh2=sdrr(cx,cyd,CHX-WB*1.5,48,14); inHole=(dh<0)|(dh2<0)
@@ -51,7 +51,12 @@ BLADE=float(_os.environ.get('BLADE','0'))
 if BLADE>0:   # subtle marbled-blade texture in the black plate, under the etched contours
     tex=np.asarray(Image.open('blade-tex.png').convert('RGB').resize((W,H)),dtype=np.float64)/255
     plate=plate*(1-BLADE)+np.maximum(plate,tex)*BLADE
-plate+=hexc('#9C86D9')*(np.where(major,0.30,0.17)*groove)[...,None]
+PEARL=float(_os.environ.get('PEARL','0'))
+if PEARL>0:   # black pearl finish replaces the plate and its etched contours
+    ptex=np.asarray(Image.open('pearl-tex.png').convert('RGB').resize((W,H)),dtype=np.float64)/255
+    plate=ptex*PEARL
+else:
+    plate+=hexc('#9C86D9')*(np.where(major,0.30,0.17)*groove)[...,None]
 
 # ---- the sheet: thin everywhere, a smooth molded bump for the bezel, rounded at the panel's edge
 EB=10.0
@@ -70,6 +75,9 @@ refr=np.dstack([map_coordinates(plate[...,c],[sy,sx],order=1,mode='nearest') for
 absorb=np.array([0.012,0.030,0.004])
 body=refr*np.exp(-thick[...,None]*absorb[None,None,:])
 glow=np.clip(bump/A,0,1)
+if PEARL>0:   # the tube is solid glowing glass: the finish beneath shouldn't show through it
+    occ=np.clip(glow*1.25,0,1)**0.9
+    body=body*(1-0.92*occ)[...,None]+hexc('#0B0714')*(0.92*occ)[...,None]
 crestline=np.exp(-(np.minimum(np.abs(dc),np.abs(dc2))/(WB*0.45))**2)
 import os
 LIGHT=float(os.environ.get('LIGHT','1')); DLIGHT=float(os.environ.get('DLIGHT',os.environ.get('LIGHT','1'))); SUF=os.environ.get('SUF','')

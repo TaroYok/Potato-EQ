@@ -48,3 +48,10 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
   Sidechain, Solo, Band on, Delete), the shape menu (Bell, Low Shelf, Low Cut, High Shelf, High Cut, Notch,
   Band Pass, Tilt Shelf, Flat Tilt) and slope menu (6–96 dB/oct and Brickwall), and an exact frequency/gain tag on
   the selected node. Flat Tilt and Brickwall are new filter types the DSP doesn't have yet.
+
+## Step 5: black pearl finish, flush joins
+- `pearl_texture.py`: an original procedural black pearl finish (near-black metal, domain-warped swirls of electric
+  blue, violet and magenta, lit like polished metal) written to `pearl-tex.png`.
+- `panel_sheet_merged.py` with `PEARL=0.7` replaces the plate and its contour lines with that finish and masks it
+  under the tube so the neon stays clean. The divider bar now meets the outer tube with a hard (flush) join.
+- `board_pearl.py` builds the four Step 5 boards.
