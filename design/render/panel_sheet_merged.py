@@ -53,7 +53,7 @@ if BLADE>0:   # subtle marbled-blade texture in the black plate, under the etche
     plate=plate*(1-BLADE)+np.maximum(plate,tex)*BLADE
 PEARL=float(_os.environ.get('PEARL','0'))
 if PEARL>0:   # black pearl finish replaces the plate and its etched contours
-    ptex=np.asarray(Image.open('pearl-tex.png').convert('RGB').resize((W,H)),dtype=np.float64)/255
+    ptex=np.asarray(Image.open(_os.environ.get('PEARLTEX','pearl-tex.png')).convert('RGB').resize((W,H)),dtype=np.float64)/255
     plate=ptex*PEARL
 else:
     plate+=hexc('#9C86D9')*(np.where(major,0.30,0.17)*groove)[...,None]

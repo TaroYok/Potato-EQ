@@ -55,3 +55,8 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
 - `panel_sheet_merged.py` with `PEARL=0.7` replaces the plate and its contour lines with that finish and masks it
   under the tube so the neon stays clean. The divider bar now meets the outer tube with a hard (flush) join.
 - `board_pearl.py` builds the four Step 5 boards.
+
+## Step 5b: softer black pearl
+- `pearl_texture.py` now writes the softer finish (`pearl-tex-soft.png`): lifted blacks for lower contrast, colour
+  mixed 40% toward muted violet-grey, sheen and filaments at about 40% of before.
+- Render with `PEARLTEX=pearl-tex-soft.png PEARL=0.9`. `board_pearl_soft.py` builds the Step 5b boards.
