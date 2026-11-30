@@ -4,6 +4,7 @@
 height field → normals → studio chrome environment lookup, two specular lights, fresnel rim,
 contact shadows, and a satin faceplate with constant-width etched contour lines.
 `python3 panel.py` → `panel.png` (2× retina, screen hole transparent); `python3 panel.py irid` adds a faint thin-film sheen.
+`panel_glass.py` renders the same shape as clear tinted glass (refraction of the faceplate, Beer–Lambert tint, fresnel reflections, strip-light streaks). `python3 panel_glass.py [irid]` → `glass.png`.
 `bezel.py` is the earlier experiment with contours embossed into the tube itself (rejected: read as scratches).
 
 Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq2HKRbsEsvUkG3to
