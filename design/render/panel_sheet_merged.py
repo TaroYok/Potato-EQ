@@ -46,6 +46,11 @@ dist=np.minimum(g,1-g)/grad
 major=(np.floor(Fz*L+0.5)%5==0)
 groove=np.exp(-(dist/np.where(major,0.75,0.5))**2)
 plate=ramp([(0,'#08070C'),(0.6,'#100D18'),(1,'#1A1626')],np.clip(1-(y-PY)/PH,0,1))
+import os as _os
+BLADE=float(_os.environ.get('BLADE','0'))
+if BLADE>0:   # subtle marbled-blade texture in the black plate, under the etched contours
+    tex=np.asarray(Image.open('blade-tex.png').convert('RGB').resize((W,H)),dtype=np.float64)/255
+    plate=plate*(1-BLADE)+np.maximum(plate,tex)*BLADE
 plate+=hexc('#9C86D9')*(np.where(major,0.30,0.17)*groove)[...,None]
 
 # ---- the sheet: thin everywhere, a smooth molded bump for the bezel, rounded at the panel's edge

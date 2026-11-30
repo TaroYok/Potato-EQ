@@ -40,3 +40,11 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
 - `panel_sheet_merged.py`: one neon tube around both windows (analyzer 914 × 374 above, knob dock 914 × 96 below)
   with a shared divider bar, joined to the outer tube by a smooth union (fillet radius `KS`). One `LIGHT` switch.
 - `board_merged.py` builds the off / on / power-on boards for it.
+
+## Step 4: blade texture, compact band controls, menus, node readout
+- `blade_texture.py`: an original procedural dark marbled texture (near-black plum, smoky lavender, faint crimson),
+  written to `blade-tex.png`. `panel_sheet_merged.py` blends it into the plate under the glass with `BLADE=0.45`.
+- `board_controls.py`: dock with tiny glass buttons (shape icon dropdown, slope, stereo placement; Dynamic,
+  Sidechain, Solo, Band on, Delete), the shape menu (Bell, Low Shelf, Low Cut, High Shelf, High Cut, Notch,
+  Band Pass, Tilt Shelf, Flat Tilt) and slope menu (6–96 dB/oct and Brickwall), and an exact frequency/gain tag on
+  the selected node. Flat Tilt and Brickwall are new filter types the DSP doesn't have yet.
