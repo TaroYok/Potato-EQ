@@ -59,8 +59,10 @@ absorb=np.array([0.012,0.030,0.004])
 body=refr*np.exp(-thick[...,None]*absorb[None,None,:])
 glow=np.clip(bump/A,0,1)
 crestline=np.exp(-(np.abs(dc)/(WB*0.45))**2)
+import os
+LIGHT=float(os.environ.get('LIGHT','1')); SUF=os.environ.get('SUF','')
 NEON=hexc('#A23CFF'); CORE=hexc('#E6C8FF')
-body=body+NEON*(0.74*glow**1.2)[...,None]+CORE*(0.30*crestline*glow)[...,None]
+body=body+NEON*((0.74*LIGHT+0.07*(1-LIGHT))*glow**1.2)[...,None]+CORE*(0.30*LIGHT*crestline*glow)[...,None]
 
 # reflections: a finite-distance camera, so flat glass reflects a gently varying studio
 D=1700.0
@@ -87,7 +89,7 @@ glass+=(0.95*spec([-0.45,-0.65,0.62],260)+0.45*spec([0.6,-0.35,0.72],120))[...,N
 rim=np.exp(-((tp-2.0)/1.6)**2)*inP
 glass+=(0.35*rim*np.clip(0.4+(-(y-cy)/PH),0,1))[...,None]
 bloom=gaussian_filter(np.clip(bump/A,0,1),10*S)*0.55+gaussian_filter(np.clip(bump/A,0,1),28*S)*0.35
-glass+=hexc('#A24BFF')*(bloom*(1-np.clip(bump/A*1.3,0,1)))[...,None]
+glass+=hexc('#A24BFF')*(LIGHT*bloom*(1-np.clip(bump/A*1.3,0,1)))[...,None]
 glass=np.clip(glass,0,1)
 
 # page with the panel's soft shadow
@@ -96,13 +98,13 @@ shadow=gaussian_filter(np.roll(inP.astype(float),int(14*S),axis=0),12*S)*0.28
 page=page*(1-shadow[...,None])
 img=np.where(inP[...,None],glass,page)
 alpha=np.where(inHole,0.0,1.0)
-Image.fromarray((np.dstack([img,alpha])*255+0.5).astype(np.uint8),'RGBA').save('sheet-dark-base.png',optimize=True)
+Image.fromarray((np.dstack([img,alpha])*255+0.5).astype(np.uint8),'RGBA').save(f'sheet-dark-base{SUF}.png',optimize=True)
 
 # overlay for the screen: the same sheet's reflections, as a see-through white layer
 ov=np.clip(F*env*0.55+sweep*0.45,0,0.25)*inHole
-spill=np.clip(bloom*0.9,0,0.35)*inHole
+spill=np.clip(LIGHT*bloom*0.9,0,0.35)*inHole
 ov_rgb=(np.ones((H,W,3))*ov[...,None]+hexc('#A24BFF')*spill[...,None])/np.maximum(ov+spill,1e-6)[...,None]
 ov=np.clip(ov+spill,0,0.5)
-Image.fromarray((np.dstack([ov_rgb,ov])*255+0.5).astype(np.uint8),'RGBA').save('sheet-dark-overlay.png',optimize=True)
+Image.fromarray((np.dstack([ov_rgb,ov])*255+0.5).astype(np.uint8),'RGBA').save(f'sheet-dark-overlay{SUF}.png',optimize=True)
 hx_,hy_,hr_=HOLE
 print('hole', round(cx-hx_,1), round(cy-hy_,1), round(2*hx_,1), round(2*hy_,1), hr_)

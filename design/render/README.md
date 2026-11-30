@@ -23,3 +23,10 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
   so the lighting stays fixed while the value turns. (Its bead() is the older plastic-looking version; use nodes.py.)
 - `board_nodes_knobs_module.py`: builds the two canvas boards (Nodes and knobs, Band module). Run it from the canvas
   working folder; it reuses the grid helpers from the earlier board scripts.
+
+## Step 3: lights follow the nodes
+- `panel_sheet_dark.py` takes `LIGHT` (0..1) and `SUF` environment variables. `LIGHT=0 SUF=-off` renders the unlit
+  bezel (violet glass tube, no glow or bloom) as `sheet-dark-base-off.png` / `sheet-dark-overlay-off.png`.
+- `board_lights.py` builds the Empty / Band added / Power-on boards: black anodised knobs in a dock at the bottom of
+  the screen. With no bands, the bezel and the dock border are dark. The first node switches both on: the node pops
+  in, then the lit layers fade up with a small flicker (about 400 ms in the plugin).
