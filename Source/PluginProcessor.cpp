@@ -9,7 +9,7 @@ using namespace juce;
 PotatoEQProcessor::PotatoEQProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
                                        .withOutput ("Output", AudioChannelSet::stereo(), true)
-                                       .withInput ("Sidechain", AudioChannelSet::stereo(), false)),
+                                       .withInput ("Sidechain", AudioChannelSet::stereo(), true)),
       Thread ("PotatoEQ worker"),
       apvts (*this, &undo, "PotatoEQ", params::createLayout())
 {
@@ -206,7 +206,13 @@ void PotatoEQProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer
     scActive = scCh > 0;
     if (scCh > 0)
     {
-        for (int i = 0; i < n; ++i) monoScratch[(size_t) i] = scCh > 1 ? 0.5f * (scPtr[0][i] + scPtr[1][i]) : scPtr[0][i];
+        float pk = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            monoScratch[(size_t) i] = scCh > 1 ? 0.5f * (scPtr[0][i] + scPtr[1][i]) : scPtr[0][i];
+            pk = jmax (pk, std::abs (monoScratch[(size_t) i]));
+        }
+        if (pk > scPeak.load (std::memory_order_relaxed)) scPeak.store (pk, std::memory_order_relaxed);
         scFifo.push (monoScratch.data(), n);
     }
 

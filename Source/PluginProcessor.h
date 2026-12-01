@@ -74,6 +74,7 @@ public:
     void loadParametersFrom (const juce::ValueTree& state);
     // largest output sample since the last call (drives the light pump)
     float takeOutputPeak() { return outPeak.exchange (0.0f); }
+    float takeSidechainPeak() { return scPeak.exchange (0.0f); }   // for the "is anything coming in?" check
     SampleFifo preFifo, postFifo, scFifo;
     arc::LoudnessMeter meter, preMeter;   // output, and after-EQ/before-gain (used by auto level)
     arc::LoudnessMeter inMeter;           // plugin input, for the In meter
@@ -181,7 +182,7 @@ private:
     int currentPreset = 0;
     std::array<juce::ValueTree, 2> abStates;
     int currentAB = 0;
-    std::atomic<float> outPeak { 0.0f };
+    std::atomic<float> outPeak { 0.0f }, scPeak { 0.0f };
     mutable juce::SpinLock refLock;
     std::array<double, arc::kSpecBins> refPower {};
     juce::String refName, refMessage;

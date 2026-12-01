@@ -231,7 +231,7 @@ void PotatoEQEditor::showBandPopover (int b, Point<float> nodeInDisplay)
         safe->showPopover (std::move (more), anchor, right);
     };
     const auto p = (nodeInDisplay + display.getPosition().toFloat()).roundToInt();
-    showPopover (std::move (c), Rectangle<int> (raw->getWidth(), 28).withCentre (p), false);
+    showPopover (std::move (c), Rectangle<int> (raw->getWidth(), 22).withCentre (p), false);
 }
 
 void PotatoEQEditor::showPopover (std::unique_ptr<Component> c, Rectangle<int> anchor, bool alignRight, int which)

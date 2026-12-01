@@ -29,6 +29,17 @@ public:
     bool open = false;
 };
 
+// FabFilter-style on/off dot with a label (used in the node popover).
+class DotToggle : public juce::Button
+{
+public:
+    DotToggle (const juce::String& label, const juce::String& tip) : juce::Button (label) { setTooltip (tip); setClickingTogglesState (true); }
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    juce::Colour accent = neon::violet;
+    bool warn = false;          // amber ring: on, but nothing is coming in
+    juce::String shownText;     // overrides the label when set
+};
+
 // The knob dock under the analyzer: everything for the selected band.
 class BandDock : public juce::Component, private juce::Timer
 {
@@ -65,6 +76,14 @@ private:
     std::unique_ptr<APVTS::ButtonAttachment> aDyn, aSc, aSpec;
     bool lastDynamic = false;
     const bool compact;
-    juce::TextButton snap;
     double snapHz = 0;
+    DotToggle dynDot { "Dynamic", "Dynamic EQ: the band moves only when this frequency range gets louder than the threshold. "
+                                  "Threshold and Range appear in the dock below." },
+              specDot { "Spectral", "Spectral: only the frequencies that poke out are reduced (it switches Dynamic on)." },
+              scDot { "Sidechain", "Sidechain: the band listens to another track instead of this one. In FL Studio: select the other "
+                                   "track in the mixer, right-click this track's send arrow, choose \"Sidechain to this track\", then in this "
+                                   "plugin's wrapper settings (gear) > Processing > Connections set the sidechain input to that track." };
+    std::unique_ptr<APVTS::ButtonAttachment> aDynDot, aSpecDot, aScDot;
+    float scEnv = 0.0f;
+    void showCompactMore();
 };

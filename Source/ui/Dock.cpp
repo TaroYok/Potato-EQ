@@ -69,16 +69,25 @@ void MenuButton::paintButton (Graphics& g, bool over, bool down)
 BandDock::BandDock (PotatoEQProcessor& p, bool isCompact) : proc (p), compact (isCompact)
 {
     if (compact)
-    {
-        snap.setTooltip ("Move this band to the nearest musical note");
-        snap.onClick = [this]
+    {   // node popover: shape / slope / stereo menus, Dynamic / Spectral / Sidechain dots, on, delete, more
+        for (auto* d : { &dynDot, &specDot, &scDot }) addAndMakeVisible (*d);
+        specDot.onClick = [this]
         {
-            if (band < 0 || snapHz <= 0) return;
-            proc.undo.beginNewTransaction();
-            proc.setParam (params::bandId (band, "freq"), (float) snapHz);
+            if (band < 0 || ! specDot.getToggleState()) return;
+            proc.setParam (params::bandId (band, "dyn"), 1.0f);
+            if (std::abs (proc.bandSettings (band).rangeDb) < 0.5) proc.setParam (params::bandId (band, "range"), -6.0f);
         };
-        addAndMakeVisible (snap);
-        setSize (526, 182);
+        dynDot.onClick = [this]
+        {   // a new dynamic band starts with some range, so it does something
+            if (band < 0 || ! dynDot.getToggleState()) return;
+            if (std::abs (proc.bandSettings (band).rangeDb) < 0.5) proc.setParam (params::bandId (band, "range"), -6.0f);
+        };
+        scDot.onClick = [this]
+        {   // sidechain needs a dynamic band
+            if (band < 0 || ! scDot.getToggleState()) return;
+            if (! proc.bandSettings (band).dynamic) dynDot.setToggleState (true, sendNotification);
+        };
+        setSize (668, 56);
     }
     for (auto* b : { &shape, &slope, &place }) addAndMakeVisible (*b);
     place.ic = neon::Icon::stereo;
@@ -97,7 +106,7 @@ BandDock::BandDock (PotatoEQProcessor& p, bool isCompact) : proc (p), compact (i
         proc.setParam (params::bandId (band, "bypass"), proc.bandSettings (band).bypass ? 0.0f : 1.0f);
     };
     del.onClick = [this] { if (band >= 0 && onDelete) { proc.undo.beginNewTransaction(); onDelete (band); } };
-    more.onClick = [this] { showMore(); };
+    more.onClick = [this] { if (compact) showCompactMore(); else showMore(); };
     spec.onClick = [this]
     {
         if (band < 0 || ! spec.getToggleState()) return;
@@ -112,6 +121,7 @@ BandDock::~BandDock() { stopTimer(); }
 
 void BandDock::setBand (int b)
 {
+    aDynDot.reset(); aSpecDot.reset(); aScDot.reset();
     aFreq.reset(); aGain.reset(); aQ.reset(); aThr.reset(); aRange.reset(); aDyn.reset(); aSc.reset(); aSpec.reset();
     band = b;
     if (b >= 0)
@@ -125,6 +135,12 @@ void BandDock::setBand (int b)
         aDyn = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (b, "dyn"), dyn);
         aSc = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (b, "sc"), sc);
         aSpec = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (b, "spec"), spec);
+        if (compact)
+        {
+            aDynDot = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (b, "dyn"), dynDot);
+            aSpecDot = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (b, "spec"), specDot);
+            aScDot = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (b, "sc"), scDot);
+        }
     }
     else
     {
@@ -143,6 +159,7 @@ void BandDock::refreshLook()
     for (auto* k : { &freq, &gain, &q, &thr, &range }) k->slider.setColour (Slider::rotarySliderFillColourId, c);
     for (auto* b : { &dyn, &sc, &spec, &power, &del, &more }) b->accent = c;
     for (auto* b : { &shape, &slope, &place }) b->accent = c;
+    for (auto* d : { &dynDot, &specDot, &scDot }) d->accent = c;
 }
 
 void BandDock::timerCallback()
@@ -175,9 +192,16 @@ void BandDock::timerCallback()
     if (compact)
     {
         snapHz = has ? 440.0 * std::pow (2.0, std::round (12.0 * std::log2 (s.freq / 440.0)) / 12.0) : 0.0;
-        snap.setButtonText (has ? "Snap to " + theme::noteName (snapHz) : String ("Snap to note"));
-        snap.setEnabled (has);
-        repaint (0, 0, getWidth(), 80);
+        dynDot.setEnabled (dynOk); specDot.setEnabled (dynOk); scDot.setEnabled (dynOk);
+        // is the sidechain getting anything? (hold for about 2 s so gaps between hits don't flicker)
+        const float pk = proc.takeSidechainPeak();
+        scEnv = jmax (pk, scEnv * 0.93f);
+        const bool scOn = has && s.dynamic && s.sidechain;
+        const bool silent = Decibels::gainToDecibels (scEnv, -120.0f) < -70.0f;
+        scDot.warn = scOn && silent;
+        scDot.shownText = scDot.warn ? "No sidechain" : "";
+        for (auto* d : { &dynDot, &specDot, &scDot }) d->repaint();
+        repaint (0, 0, 44, getHeight());
     }
     else repaint (0, 0, 46, getHeight());
 }
@@ -188,15 +212,10 @@ void BandDock::paint (Graphics& g)
     {
         neon::drawPopover (g, getLocalBounds().toFloat());
         if (band < 0) return;
-        const auto s = proc.bandSettings (band);
-        g.setColour (neon::bandColour (band)); g.setFont (neon::font (14.0f, true));
-        g.drawText ("Band " + String (band + 1), 18, 12, 70, 24, Justification::centredLeft);
-        g.setColour (neon::textDim); g.setFont (neon::font (12.0f));
-        g.drawText (theme::freqText (s.freq) + "   " + theme::noteName (s.freq) + (s.bypass ? "   (off)" : ""), 84, 12, 240, 24, Justification::centredLeft);
-        neon::drawNode (g, { 28.0f, 62.0f }, band, band + 1, false, false, s.bypass, 1.0f);
+        neon::drawNode (g, { 24.0f, (float) getHeight() * 0.5f }, band, band + 1, false, false, proc.bandSettings (band).bypass, 1.0f);
         g.setColour (Colour (0xffdccdff).withAlpha (0.10f));
-        g.fillRect (394, 48, 1, 28);
-        g.fillRect (12, 88, getWidth() - 24, 1);
+        g.fillRect (258, 14, 1, getHeight() - 28);
+        g.fillRect (534, 14, 1, getHeight() - 28);
         return;
     }
     neon::drawScreen (g, getLocalBounds().toFloat());
@@ -211,24 +230,14 @@ void BandDock::resized()
 {
     if (compact)
     {
-        snap.setBounds (getWidth() - 132, 12, 116, 26);
-        shape.setBounds (50, 46, 50, 32);
-        slope.setBounds (106, 46, 98, 32);
-        place.setBounds (210, 46, 46, 32);
-        dyn.setBounds (272, 47, 34, 30); sc.setBounds (312, 47, 34, 30); spec.setBounds (352, 47, 34, 30);
-        power.setBounds (400, 47, 34, 30); del.setBounds (438, 47, 34, 30); more.setBounds (476, 47, 34, 30);
-        const bool five = lastDynamic;
-        thr.setVisible (five); range.setVisible (five);
-        if (five)
-        {
-            int x = 14;
-            for (auto* k : { &freq, &gain, &q, &thr, &range }) { k->knobSize = 46; k->setBounds (x, 96, 97, 80); x += 97; }
-        }
-        else
-        {
-            int x = 18;
-            for (auto* k : { &freq, &gain, &q }) { k->knobSize = 58; k->setBounds (x, 96, 160, 80); x += 162; }
-        }
+        for (auto* k : { &freq, &gain, &q, &thr, &range }) k->setVisible (false);
+        for (auto* b : { &dyn, &sc, &spec }) b->setVisible (false);
+        const int y0 = (getHeight() - 32) / 2;
+        shape.setBounds (44, y0, 50, 32);
+        slope.setBounds (100, y0, 98, 32);
+        place.setBounds (204, y0, 46, 32);
+        dynDot.setBounds (266, y0, 82, 32); specDot.setBounds (350, y0, 80, 32); scDot.setBounds (432, y0, 98, 32);
+        power.setBounds (544, y0 + 1, 34, 30); del.setBounds (582, y0 + 1, 34, 30); more.setBounds (620, y0 + 1, 34, 30);
         return;
     }
     const int y0 = (getHeight() - 32) / 2;
@@ -399,4 +408,45 @@ void BandDock::showMore()
 {
     if (band < 0 || ! showPopover) return;
     showPopover (std::make_unique<BandMore> (proc, band), more.getBounds(), true);
+}
+
+void BandDock::showCompactMore()
+{
+    if (band < 0) return;
+    PopupMenu m;
+    m.addItem (1, "Snap to " + theme::noteName (snapHz), snapHz > 0);
+    m.addItem (2, "Spectral settings...", proc.bandSettings (band).isSpectral());
+    SafePointer<BandDock> safe (this);
+    const int b = band;
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&more).withMinimumWidth (170), [safe, b] (int r)
+    {
+        if (safe == nullptr || r <= 0 || b != safe->band) return;
+        if (r == 1) { safe->proc.undo.beginNewTransaction(); safe->proc.setParam (params::bandId (b, "freq"), (float) safe->snapHz); }
+        if (r == 2) safe->showMore();
+    });
+}
+
+// ---------------------------------------------------------------- dot toggle
+void DotToggle::paintButton (Graphics& g, bool over, bool)
+{
+    using namespace neon;
+    const bool on = getToggleState() && isEnabled();
+    auto r = getLocalBounds().toFloat();
+    if (over && isEnabled()) { g.setColour (Colours::white.withAlpha (0.05f)); g.fillRoundedRectangle (r.reduced (0, 2), 8.0f); }
+    const Point<float> c (r.getX() + 13.0f, r.getCentreY());
+    const auto col = warn ? Colour (0xffffb000) : accent;
+    if (on)
+    {
+        for (int i = 3; i >= 1; --i) { g.setColour (col.withAlpha (0.10f)); g.fillEllipse (Rectangle<float> (9.0f + i * 3.0f, 9.0f + i * 3.0f).withCentre (c)); }
+        g.setColour (col); g.fillEllipse (Rectangle<float> (9.0f, 9.0f).withCentre (c));
+        g.setColour (Colours::white.withAlpha (0.55f)); g.fillEllipse (Rectangle<float> (3.0f, 3.0f).withCentre (c.translated (-1.2f, -1.2f)));
+    }
+    else
+    {
+        g.setColour ((warn ? col : (isEnabled() ? textDim : textOff)).withAlpha (0.9f));
+        g.drawEllipse (Rectangle<float> (9.0f, 9.0f).withCentre (c), 1.3f);
+    }
+    g.setColour (! isEnabled() ? textOff : warn ? col : on ? neon::text : textMid);
+    g.setFont (font (12.0f, on));
+    g.drawText (shownText.isNotEmpty() ? shownText : getName(), r.withTrimmedLeft (24.0f).toNearestInt(), Justification::centredLeft, true);
 }

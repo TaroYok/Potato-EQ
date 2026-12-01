@@ -555,6 +555,12 @@ int main (int argc, char** argv)
                 {
                     pe->showBandPopover (b, pe->getDisplay().bandNodePosition (b));
                     pump (60); shot ("-bandmenu");
+                    p->setParam (params::bandId (b, "dyn"), 1.0f);
+                    p->setParam (params::bandId (b, "sc"), 1.0f);
+                    p->setParam (params::bandId (b, "range"), -6.0f);
+                    pump (60); shot ("-bandmenu-dyn");
+                    p->setParam (params::bandId (b, "sc"), 0.0f);
+                    p->setParam (params::bandId (b, "dyn"), 0.0f);
                 }
                 pe->showSettings(); pump (20); pe->showSettings(); pump (20);   // closes the band popover
                 // a dropdown, drawn straight from the look-and-feel (menus are separate windows)
