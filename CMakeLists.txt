@@ -54,6 +54,21 @@ juce_add_binary_data(PotatoFonts SOURCES
     Resources/Fonts/Quicksand-Regular.ttf Resources/Fonts/Quicksand-Bold.ttf)
 set_target_properties(PotatoFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Pre-rendered interface artwork (design/render/*.py): glass panel per theme (lights off / resting / peak),
+# reflections over the windows, glass band nodes, the knob face and the theme thumbnails.
+file(GLOB POTATO_ART CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/Art/*)
+juce_add_binary_data(PotatoArt NAMESPACE ArtData HEADER_NAME ArtData.h SOURCES ${POTATO_ART})
+set_target_properties(PotatoArt PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+set(POTATO_UI_SOURCES
+    Source/PluginEditor.cpp
+    Source/ui/EqDisplay.cpp
+    Source/ui/Panels.cpp
+    Source/ui/Neon.cpp
+    Source/ui/Dock.cpp
+    Source/ui/MeterColumn.cpp
+    Source/ui/Header.cpp)
+
 # Core DSP is plain C++ (no GUI), shared by the plugin and the test runner.
 add_library(potato_dsp STATIC
     Source/dsp/Loudness.cpp
@@ -64,9 +79,7 @@ set_target_properties(potato_dsp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_sources(PotatoEQ PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp
-    Source/ui/EqDisplay.cpp
-    Source/ui/Panels.cpp)
+    ${POTATO_UI_SOURCES})
 
 target_compile_definitions(PotatoEQ PUBLIC
     JUCE_WEB_BROWSER=0
@@ -100,6 +113,7 @@ target_link_libraries(PotatoEQ
     PRIVATE
         potato_dsp
         PotatoFonts
+        PotatoArt
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -119,11 +133,11 @@ if (POTATO_BUILD_HARNESS)
     juce_add_console_app(potato_harness PRODUCT_NAME "PotatoHarness")
     target_sources(potato_harness PRIVATE
         tests/PluginHarness.cpp
-        Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ui/EqDisplay.cpp Source/ui/Panels.cpp)
+        Source/PluginProcessor.cpp ${POTATO_UI_SOURCES})
     target_include_directories(potato_harness PRIVATE Source)
     target_compile_definitions(potato_harness PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_USE_MP3AUDIOFORMAT=1
         JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XINPUT=0 JUCE_USE_XRENDER=0 JUCE_USE_XSHM=0 JUCE_ALSA=0 JUCE_JACK=0)
-    target_link_libraries(potato_harness PRIVATE potato_dsp PotatoFonts juce::juce_audio_utils juce::juce_dsp
+    target_link_libraries(potato_harness PRIVATE potato_dsp PotatoFonts PotatoArt juce::juce_audio_utils juce::juce_dsp
         juce::juce_recommended_config_flags)
 endif()

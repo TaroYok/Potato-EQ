@@ -1,4 +1,5 @@
 #include "EqDisplay.h"
+#include "Neon.h"
 #include <algorithm>
 
 using namespace juce;
@@ -20,7 +21,7 @@ EqDisplay::EqDisplay (PotatoEQProcessor& p) : proc (p)
 
 EqDisplay::~EqDisplay() { stopTimer(); }
 
-Rectangle<float> EqDisplay::plotArea() const { return getLocalBounds().toFloat().reduced (8.0f, 6.0f).withTrimmedRight (26.0f).withTrimmedBottom (14.0f); }
+Rectangle<float> EqDisplay::plotArea() const { return getLocalBounds().toFloat().withTrimmedBottom ((float) kFreqStrip); }
 float EqDisplay::xForFreq (double f) const { auto a = plotArea(); return a.getX() + a.getWidth() * (float) (std::log (f / kLoHz) / std::log (kHiHz / kLoHz)); }
 double EqDisplay::freqForX (float x) const { auto a = plotArea(); return kLoHz * std::pow (kHiHz / kLoHz, (double) ((x - a.getX()) / a.getWidth())); }
 double EqDisplay::displayRange() const
@@ -41,7 +42,7 @@ void EqDisplay::resized()
 {
     {
         const auto a = plotArea();
-        compareBtn.setBounds (Rectangle<int> ((int) a.getRight() - 156, (int) a.getY() + 6, 150, 22));
+        compareBtn.setBounds (Rectangle<int> ((int) a.getX() + 10, (int) a.getY() + 9, 150, 26));
     }
     const int cols = jmax (1, (int) plotArea().getWidth() / kColStep + 1);
     for (auto* s : { &pre, &post, &side }) { s->display.assign ((size_t) cols, -150.0f); s->peak.assign ((size_t) cols, -150.0f); }
@@ -454,42 +455,61 @@ const std::vector<float>& EqDisplay::bandCurve (int band, const arc::BandSetting
 
 void EqDisplay::paint (Graphics& g)
 {
-    // rounded glass plot
+    // dark screen inside the neon tube (the tube itself is part of the editor's glass artwork)
     const auto outer = getLocalBounds().toFloat();
-    Path clip; clip.addRoundedRectangle (outer, theme::radius);
+    Path clip; clip.addRoundedRectangle (outer, neon::layout::windowRadius);
     g.reduceClipRegion (clip);
-    g.setGradientFill (ColourGradient (theme::plotBg.brighter (0.25f), 0, outer.getY(), theme::plotBg.darker (0.3f), 0, outer.getBottom(), false));
+    g.setGradientFill (ColourGradient (neon::screenTop, 0, outer.getY(), neon::screenBot, 0, outer.getBottom(), false));
     g.fillRect (outer);
     const auto a = plotArea();
     const double fs = proc.getFs();
     const double range = displayRange();
     const double scale = proc.apvts.getRawParameterValue (params::id::gainScale)->load() / 100.0;
 
-    // grid
-    g.setFont (theme::font (10.5f));
-    for (double f : { 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0,
-                      1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0, 9000.0, 10000.0, 20000.0 })
+    // frequency strip along the bottom
+    {
+        auto strip = outer.withTop (a.getBottom());
+        g.setColour (neon::violet.withAlpha (0.10f)); g.fillRect (strip);
+        g.setColour (Colour (0xffbea0ff).withAlpha (0.22f)); g.drawHorizontalLine ((int) strip.getY(), strip.getX(), strip.getRight());
+    }
+    // exact log grid: a line at every 1-9 x decade; medium at the 2 and 5 steps, bold at 100, 1k and 10k
+    for (double dec : { 10.0, 100.0, 1000.0, 10000.0 })
+        for (int m = 1; m <= 9; ++m)
+        {
+            const double f = dec * m;
+            if (f < kLoHz - 0.01 || f > kHiHz + 0.01) continue;
+            const bool decade = m == 1 && f >= 100.0;
+            const bool medium = m == 2 || m == 5;
+            g.setColour (decade ? Colour (0xffd2b9ff).withAlpha (0.48f) : (medium ? Colour (0xffbea0ff).withAlpha (0.26f) : Colour (0xffbea0ff).withAlpha (0.13f)));
+            g.drawVerticalLine ((int) std::round (xForFreq (f)), a.getY(), a.getBottom());
+        }
+    g.setFont (neon::font (11.0f, true));
+    for (double f : { 20.0, 30.0, 50.0, 100.0, 200.0, 300.0, 500.0, 1000.0, 2000.0, 3000.0, 5000.0, 10000.0, 20000.0 })
     {
         const int fi = (int) f;
-        const bool major = fi == 20 || fi == 50 || fi == 100 || fi == 200 || fi == 500 || fi == 1000 || fi == 2000 || fi == 5000 || fi == 10000 || fi == 20000;
         const float x = xForFreq (f);
-        g.setColour (theme::grid.withAlpha (major ? 1.0f : 0.45f));
-        g.drawVerticalLine ((int) x, a.getY(), a.getBottom());
-        if (major)
-        {
-            g.setColour (theme::gridText);
-            g.drawText (fi >= 1000 ? String (fi / 1000) + "k" : String (fi), Rectangle<float> (x - 20, a.getBottom() + 1, 40, 12), Justification::centred);
-        }
+        // tick + label (the outermost labels stay inside the window)
+        g.setColour (Colour (0xffd2b9ff).withAlpha (0.48f));
+        g.drawVerticalLine ((int) std::round (x), a.getBottom(), a.getBottom() + 5.0f);
+        auto lb = Rectangle<float> (x - 22, a.getBottom() + 7, 44, 14);
+        if (lb.getX() < outer.getX() + 3) lb.setX (outer.getX() + 3);
+        if (lb.getRight() > outer.getRight() - 3) lb.setX (outer.getRight() - 3 - lb.getWidth());
+        g.setColour (Colour (0xffe4dcff));
+        g.drawText (fi >= 1000 ? String (fi / 1000) + "k" : String (fi), lb,
+                    fi == 20 ? Justification::centredLeft : (fi == 20000 ? Justification::centredRight : Justification::centred));
     }
     const double step = range <= 3 ? 1 : range <= 6 ? 2 : range <= 12 ? 3 : 6;
+    g.setFont (neon::font (10.5f, true));
     for (int k = -(int) std::round (range / step); k <= (int) std::round (range / step); ++k)
     {
         const double d = k * step;
         const float y = yForGain (d);
-        g.setColour (k == 0 ? theme::grid.brighter (0.25f) : theme::grid);
-        g.drawHorizontalLine ((int) y, a.getX(), a.getRight());
-        g.setColour (theme::gridText);
-        g.drawText ((d > 0 ? "+" : "") + String ((int) d), Rectangle<float> (a.getRight() + 2, y - 6, 24, 12), Justification::centredLeft);
+        if (y < a.getY() + 1 || y > a.getBottom() - 1) continue;
+        g.setColour (k == 0 ? Colours::white.withAlpha (0.42f) : Colour (0xffbea0ff).withAlpha (0.16f));
+        g.drawHorizontalLine ((int) std::round (y), a.getX(), a.getRight());
+        if (k != 0 && std::abs (k) % 2 == 1 && range > 6) continue;   // label every other line
+        g.setColour (Colour (0xffcbbef2));
+        g.drawText ((d > 0 ? "+" : "") + String ((int) d), Rectangle<float> (a.getRight() - 34, y - 13, 28, 12), Justification::centredRight);
     }
 
     // note grid: every C, labelled just above the frequency scale
@@ -501,9 +521,9 @@ void EqDisplay::paint (Graphics& g)
             const double f = 16.351597831287414 * std::pow (2.0, oct);   // C0 * 2^oct
             if (f < kLoHz || f > kHiHz) continue;
             const float x = xForFreq (f);
-            g.setColour (theme::accent.withAlpha (0.10f));
+            g.setColour (neon::core.withAlpha (0.08f));
             g.drawVerticalLine ((int) x, a.getY(), a.getBottom());
-            g.setColour (theme::accent.withAlpha (0.55f));
+            g.setColour (neon::core.withAlpha (0.5f));
             g.drawText ("C" + String (oct), Rectangle<float> (x + 2, a.getBottom() - 13, 24, 12), Justification::centredLeft);
         }
     }
@@ -540,7 +560,7 @@ void EqDisplay::paint (Graphics& g)
             g.strokePath (specPath (s.peak, false), PathStrokeType (1.0f));
         }
     };
-    const auto pal = theme::paletteFrom (proc.apvts.state);
+    const auto pal = theme::Palette { Colour (0xff22075a), Colour (0xffa23cff), Colour (0xfff5e6ff) };
     const int view = setting (ana::view, 0), style = setting (ana::fill, 1);
     const Spectrum* main = (mode == 2 || mode == 3) ? &post : (mode == 1 ? &pre : nullptr);
     if (main != nullptr)
@@ -549,9 +569,22 @@ void EqDisplay::paint (Graphics& g)
             g.drawImage (waterfall, a, RectanglePlacement::stretchToFit);
         else
         {
-            if (mode == 3) { g.setColour (Colours::white.withAlpha (0.28f)); g.strokePath (specPath (pre.display, false), PathStrokeType (1.0f)); }
-            drawStyledSpectrum (g, *main, pal, style);
-            if (hold) { g.setColour (pal.light.withAlpha (0.75f)); g.strokePath (specPath (main->peak, false), PathStrokeType (1.0f)); }
+            if (mode == 3) { g.setColour (Colours::white.withAlpha (0.22f)); g.strokePath (specPath (pre.display, false), PathStrokeType (1.0f)); }
+            if (style == 1 || style == 0)
+            {   // neon gel: violet fill fading down, a soft glow and a thin light line on top
+                auto filled = specPath (main->display, true);
+                if (style == 1)
+                {
+                    ColourGradient gel (neon::violet.withAlpha (0.78f), 0, a.getY(), neon::violet.withAlpha (0.05f), 0, a.getBottom(), false);
+                    gel.addColour (0.55, neon::violet.withAlpha (0.30f));
+                    g.setGradientFill (gel); g.fillPath (filled);
+                }
+                auto line = specPath (main->display, false);
+                g.setColour (neon::violet.withAlpha (0.35f)); g.strokePath (line, PathStrokeType (6.0f, PathStrokeType::curved, PathStrokeType::rounded));
+                g.setColour (neon::specLine); g.strokePath (line, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+            }
+            else drawStyledSpectrum (g, *main, pal, style);
+            if (hold) { g.setColour (neon::core.withAlpha (0.7f)); g.strokePath (specPath (main->peak, false), PathStrokeType (1.0f)); }
         }
     }
     (void) drawSpec;
@@ -674,8 +707,8 @@ void EqDisplay::paint (Graphics& g)
             p.lineTo (x, jlimit (a.getY() - 2, a.getBottom() + 2, yForGain (db)));
         }
         p.lineTo (a.getRight(), zero);
-        const auto c = theme::bandColour (b);
-        g.setColour (c.withAlpha (b == dragging || b == hovered ? 0.24f : 0.16f));
+        const auto c = neon::bandColour (b);
+        g.setColour (c.withAlpha (b == dragging || b == hovered ? 0.20f : 0.13f));
         g.fillPath (p);
         g.setColour (c.withAlpha (0.85f));
         g.strokePath (p, PathStrokeType (1.0f));
@@ -712,10 +745,10 @@ void EqDisplay::paint (Graphics& g)
             const float y = jlimit (a.getY() - 2, a.getBottom() + 2, yForGain (total[(size_t) i]));
             if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
         }
-        g.setColour (theme::accent.withAlpha (0.18f));
+        g.setColour (Colours::black.withAlpha (0.55f));
         g.strokePath (p, PathStrokeType (7.0f, PathStrokeType::curved, PathStrokeType::rounded));
-        g.setColour (Colours::white.withAlpha (0.95f));
-        g.strokePath (p, PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded));
+        g.setColour (Colours::white);
+        g.strokePath (p, PathStrokeType (2.5f, PathStrokeType::curved, PathStrokeType::rounded));
 
         // spectral dynamics: the per-frequency gain change riding on top of the curve
         if ((int) specCol.size() == cols && std::any_of (specCol.begin(), specCol.end(), [] (float v) { return std::abs (v) > 0.05f; }))
@@ -736,61 +769,60 @@ void EqDisplay::paint (Graphics& g)
         }
     }
 
-    // nodes
+    // nodes: glass beads
     for (int b = 0; b < arc::kNumBands; ++b)
     {
         const auto& s = bands[(size_t) b];
         if (! s.used) continue;
         const auto pos = nodePosition (s);
-        const auto c = theme::bandColour (b);
-        const float r = (b == selected || b == hovered) ? 8.5f : 7.0f;
+        const auto c = neon::bandColour (b);
         if (s.dynamic && arc::typeSupportsDynamic (s.type) && (! linear || s.isSpectral()))
         {   // line + ring show where the dynamic range can take the band
             g.setColour (c.withAlpha (0.35f));
             const float yr = yForGain (s.gainDb * scale + s.rangeDb);
-            g.drawLine (pos.x, pos.y, pos.x, jlimit (a.getY(), a.getBottom(), yr), 2.0f);
-            g.drawEllipse (Rectangle<float> (r * 2.4f, r * 2.4f).withCentre ({ pos.x, yr }), 1.2f);
+            g.drawLine (pos.x, pos.y, pos.x, jlimit (a.getY(), a.getBottom(), yr), 1.5f);
+            g.drawEllipse (Rectangle<float> (16, 16).withCentre ({ pos.x, yr }), 1.1f);
         }
-        if (b == selected)
-        {   // soft halo around the selected band
-            g.setGradientFill (ColourGradient (c.withAlpha (0.45f), pos.x, pos.y, c.withAlpha (0.0f), pos.x + r * 2.6f, pos.y, true));
-            g.fillEllipse (Rectangle<float> (r * 5.2f, r * 5.2f).withCentre (pos));
-        }
-        theme::drawOrb (g, pos, r, s.bypass ? theme::panelHi : c, b == selected || b == hovered);
-        if (b == selected) { g.setColour (Colours::white.withAlpha (0.9f)); g.drawEllipse (Rectangle<float> (r * 2 + 3, r * 2 + 3).withCentre (pos), 1.5f); }
-        g.setColour (s.bypass ? theme::textDim : Colours::black.withAlpha (0.8f));
-        g.setFont (theme::font (10.0f, true));
-        g.drawText (String (b + 1), Rectangle<float> (r * 2, r * 2).withCentre (pos), Justification::centred);
+        neon::drawNode (g, pos, b, b + 1, b == selected, b == hovered || b == dragging, s.bypass);
     }
 
-    auto tag = [&] (Point<float> at, const String& t, Colour border)
+    auto tag = [&] (Point<float> at, const String& t, Colour border, const String& t2 = {})
     {
-        const float w = (float) GlyphArrangement::getStringWidthInt (theme::font (12.0f), t) + 16.0f;
-        Rectangle<float> box (at.x + 12, at.y - 30, w, 20);
-        if (box.getRight() > a.getRight()) box.setX (at.x - 12 - w);
-        if (box.getY() < a.getY()) box.setY (at.y + 12);
-        g.setColour (theme::panel.withAlpha (0.94f)); g.fillRoundedRectangle (box, 4);
-        g.setColour (border.withAlpha (0.6f)); g.drawRoundedRectangle (box, 4, 1);
-        g.setColour (theme::text); g.setFont (theme::font (12.0f));
-        g.drawText (t, box, Justification::centred);
+        const auto f = neon::font (12.5f, true);
+        const float w1 = (float) GlyphArrangement::getStringWidthInt (f, t), w2 = t2.isEmpty() ? 0.0f : (float) GlyphArrangement::getStringWidthInt (f, t2) + 8.0f;
+        const float w = w1 + w2 + 20.0f;
+        Rectangle<float> box (at.x - w * 0.5f, at.y - 44, w, 24);
+        if (box.getRight() > a.getRight() - 4) box.setX (a.getRight() - 4 - w);
+        if (box.getX() < a.getX() + 4) box.setX (a.getX() + 4);
+        if (box.getY() < a.getY() + 2) box.setY (at.y + 18);
+        g.setColour (Colours::black.withAlpha (0.4f)); g.fillRoundedRectangle (box.translated (0, 3), 9);
+        g.setGradientFill (ColourGradient (Colour (0xdb221c32), 0, box.getY(), Colour (0xeb0e0c16), 0, box.getBottom(), false));
+        g.fillRoundedRectangle (box, 9);
+        g.setColour (border.withAlpha (0.4f)); g.drawRoundedRectangle (box, 9, 1);
+        g.setColour (Colours::white.withAlpha (0.14f)); g.drawHorizontalLine ((int) box.getY() + 1, box.getX() + 8, box.getRight() - 8);
+        g.setFont (f);
+        auto inner = box.reduced (10, 0);
+        g.setColour (Colours::white); g.drawText (t, inner.removeFromLeft (w1), Justification::centredLeft);
+        if (t2.isNotEmpty()) { inner.removeFromLeft (8); g.setColour (border); g.drawText (t2, inner, Justification::centredLeft); }
     };
 
     // band readout
-    const int show = dragging >= 0 ? dragging : hovered;
+    const int show = dragging >= 0 ? dragging : (hovered >= 0 ? hovered : selected);
     if (show >= 0 && bands[(size_t) show].used)
-    {
+    {   // exact frequency and gain (or slope, for cuts) right on the node
         const auto& s = bands[(size_t) show];
-        String t = theme::freqText (s.freq) + "  (" + theme::noteName (s.freq) + ")";
-        if (arc::typeHasGain (s.type)) t << "   " << (s.gainDb > 0 ? "+" : "") << String (s.gainDb, 1) << " dB";
-        t << "   Q " << String (s.q, 2);
-        tag (nodePosition (s), t, theme::bandColour (show));
+        String t2;
+        if (arc::typeHasGain (s.type)) t2 << (s.gainDb > 0.05 ? "+" : (s.gainDb < -0.05 ? String (CharPointer_UTF8 ("\xe2\x88\x92")) : String())) << String (std::abs (s.gainDb), 1) << " dB";
+        else if (arc::typeHasSlope (s.type)) t2 << s.slope << " dB/oct";
+        else t2 << "Q " << String (s.q, 2);
+        tag (nodePosition (s), theme::freqText (s.freq), neon::bandColour (show), t2);
     }
     else if (hoverPeak.valid && mouseInside)
     {   // spectrum grab target
-        g.setColour (theme::accent);
+        g.setColour (neon::core);
         g.drawEllipse (Rectangle<float> (14, 14).withCentre (hoverPeak.pt), 1.6f);
         g.drawVerticalLine ((int) hoverPeak.pt.x, hoverPeak.pt.y + 7, a.getBottom());
-        tag (hoverPeak.pt, theme::noteName (hoverPeak.freq) + "   " + theme::freqText (hoverPeak.freq) + "   drag to EQ", theme::accent);
+        tag (hoverPeak.pt, theme::noteName (hoverPeak.freq) + "   " + theme::freqText (hoverPeak.freq), neon::core, "drag to EQ");
     }
     else if (mouseInside && a.contains (mousePos) && dragging < 0 && regionAt (mousePos.x) >= 0)
     {   // collision readout
@@ -800,28 +832,21 @@ void EqDisplay::paint (Graphics& g)
     else if (mouseInside && a.contains (mousePos) && dragging < 0)
     {   // cursor readout along the bottom
         const double f = freqForX (mousePos.x);
-        g.setColour (theme::text.withAlpha (0.15f));
+        g.setColour (Colours::white.withAlpha (0.12f));
         g.drawVerticalLine ((int) mousePos.x, a.getY(), a.getBottom());
         const String t = theme::freqText (f) + "   " + theme::noteName (f) + "   " + (gainForY (mousePos.y) >= 0 ? "+" : "") + String (gainForY (mousePos.y), 1) + " dB";
-        g.setColour (theme::textDim); g.setFont (theme::font (11.0f));
-        g.drawText (t, a.reduced (6, 4).removeFromBottom (14), Justification::bottomRight);
+        g.setColour (neon::textDim); g.setFont (neon::font (11.0f));
+        g.drawText (t, a.reduced (40, 6).removeFromBottom (14), Justification::bottomRight);
     }
 
-    if (std::none_of (bands.begin(), bands.end(), [] (auto& s) { return s.used; }))
-    {
-        g.setColour (theme::textDim);
-        g.setFont (theme::font (14.0f));
-        g.drawText ("Double-click to add a band, or drag a peak in the analyzer.  Scroll = Q, right-click = options, Alt-click = delete.",
-                    a.withTrimmedTop (a.getHeight() * 0.62f).withHeight (24), Justification::centred);
-    }
     if (message.isNotEmpty() && Time::getMillisecondCounter() < messageUntil)
     {
         g.setFont (theme::font (13.0f));
         const float w = (float) GlyphArrangement::getStringWidthInt (theme::font (13.0f), message) + 28.0f;
         auto box = Rectangle<float> (w, 26).withCentre ({ a.getCentreX(), a.getY() + 30 });
-        g.setColour (theme::panel.withAlpha (0.95f)); g.fillRoundedRectangle (box, 6);
-        g.setColour (theme::accent.withAlpha (0.7f)); g.drawRoundedRectangle (box, 6, 1);
-        g.setColour (theme::text); g.drawText (message, box, Justification::centred);
+        g.setColour (Colour (0xf0181424)); g.fillRoundedRectangle (box, 9);
+        g.setColour (neon::violet.withAlpha (0.6f)); g.drawRoundedRectangle (box, 9, 1);
+        g.setColour (neon::text); g.drawText (message, box, Justification::centred);
     }
     String status;
     if (linear) status << "Linear phase  (latency " << roundToInt (1000.0 * proc.getLatencySamples() / jmax (1.0, fs)) << " ms, dynamic bands act static)    ";
@@ -830,8 +855,8 @@ void EqDisplay::paint (Graphics& g)
     if (setting (ana::freeze, 0) != 0) status << "ANALYZER FROZEN";
     if (status.isNotEmpty())
     {
-        g.setColour (theme::textDim); g.setFont (theme::font (11.0f));
-        g.drawText (status, a.withHeight (16).translated (6, 2), Justification::left);
+        g.setColour (neon::textDim); g.setFont (neon::font (11.0f));
+        g.drawText (status, a.withHeight (16).translated (172, 14).withTrimmedRight (180), Justification::left);
     }
 }
 
@@ -909,7 +934,7 @@ void EqDisplay::updateWaterfall (const Spectrum& s)
     if (! waterfall.isValid() || waterfall.getWidth() != w || waterfall.getHeight() != h)
         waterfall = Image (Image::ARGB, w, h, true);
     waterfall.moveImageSection (0, 1, 0, 0, w, h - 1);
-    const auto pal = theme::paletteFrom (proc.apvts.state);
+    const auto pal = theme::Palette { Colour (0xff22075a), Colour (0xffa23cff), Colour (0xfff5e6ff) };
     const float frameTop = *std::max_element (s.display.begin(), s.display.end());
     waterfallTop = jmax (frameTop, waterfallTop - 0.25f);   // slowly falling reference so quiet passages dim
     for (int x = 0; x < w; ++x)

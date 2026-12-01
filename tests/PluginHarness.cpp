@@ -505,10 +505,10 @@ int main (int argc, char** argv)
         p->apvts.state.setProperty (ana::resolution, 3, nullptr);   // 16k FFT
         p->setParam (params::id::autoMode, (float) params::autoLearn);
         std::unique_ptr<AudioProcessorEditor> ed (p->createEditor());
-        ed->setSize (1360, 860);
+        auto* pe = dynamic_cast<PotatoEQEditor*> (ed.get());
+        auto findDisplay = [] (AudioProcessorEditor* e) -> EqDisplay* { auto* x = dynamic_cast<PotatoEQEditor*> (e); return x != nullptr ? &x->getDisplay() : nullptr; };
         for (int i = 0; i < 30; ++i) { run (*p, 0.05, pinkish); pump (30); }
-        for (auto* c : ed->getChildren())   // show the floating band panel in the screenshot
-            if (auto* d = dynamic_cast<EqDisplay*> (c)) d->setSelected (2);
+        if (auto* d = findDisplay (ed.get())) d->setSelected (2);   // show a band in the dock
         pump (200);
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         {
@@ -516,30 +516,39 @@ int main (int argc, char** argv)
             for (int i = 0; i < 20; ++i) ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
             const double ms = (Time::getMillisecondCounterHiRes() - t0) / 20.0;
             std::printf ("      full editor repaint: %.1f ms\n", ms);
-            for (auto* c : ed->getChildren())
-                if (auto* d = dynamic_cast<EqDisplay*> (c))
-                {
-                    const auto t1 = Time::getMillisecondCounterHiRes();
-                    for (int i = 0; i < 20; ++i) d->createComponentSnapshot (d->getLocalBounds(), true, 1.0f);
-                    std::printf ("      EQ display repaint (30x per second): %.1f ms\n", (Time::getMillisecondCounterHiRes() - t1) / 20.0);
-                }
+            if (auto* d = findDisplay (ed.get()))
+            {
+                const auto t1 = Time::getMillisecondCounterHiRes();
+                for (int i = 0; i < 20; ++i) d->createComponentSnapshot (d->getLocalBounds(), true, 1.0f);
+                std::printf ("      EQ display repaint (30x per second): %.1f ms\n", (Time::getMillisecondCounterHiRes() - t1) / 20.0);
+            }
         }
         File f (shotPath);
         f.deleteFile();
         FileOutputStream os (f);
         PNGImageFormat().writeImageToStream (img, os);
         check (f.existsAsFile(), "editor rendered to " + f.getFileName(), 1, 1);
-        // style samples: fill styles, palettes and views
-        if (auto* pe = dynamic_cast<PotatoEQEditor*> (ed.get()))
-            for (int sc = 0; sc < (int) theme::schemes().size(); ++sc)
+        auto shot = [&] (const String& suffix)
+        {
+            auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            File sf = f.getSiblingFile (f.getFileNameWithoutExtension() + suffix + ".png");
+            sf.deleteFile(); FileOutputStream so (sf); PNGImageFormat().writeImageToStream (im, so);
+        };
+        // the two themes, and the popovers
+        if (pe != nullptr)
+        {
+            for (int t = 0; t < 2; ++t)
             {
-                pe->setScheme (sc);
+                pe->setTheme (t);
                 for (int i = 0; i < 25; ++i) { run (*p, 0.03, pinkish); pump (25); }
-                auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-                File sf = f.getSiblingFile (f.getFileNameWithoutExtension() + "-scheme" + String (sc) + ".png");
-                sf.deleteFile(); FileOutputStream so (sf); PNGImageFormat().writeImageToStream (im, so);
+                shot ("-theme" + String (t));
             }
-        if (auto* pe = dynamic_cast<PotatoEQEditor*> (ed.get())) pe->setScheme (0);
+            pe->setTheme (0);
+            pe->showSettings(); pump (60); shot ("-settings");
+            pe->showSettings(); pump (30);   // toggles it closed
+            pe->showPresets(); pump (60); shot ("-presets");
+            pe->showPresets(); pump (30);
+        }
         // meter units: LUFS and dB, with the limiter on so the GR meter shows
         p->setParam (params::id::limiter, 1.0f);
         for (int u = 0; u < 2; ++u)
@@ -552,30 +561,6 @@ int main (int argc, char** argv)
         }
         p->apvts.state.setProperty (ana::units, 0, nullptr);
         p->setParam (params::id::limiter, 0.0f);
-        // font drafts
-        if (auto* pe = dynamic_cast<PotatoEQEditor*> (ed.get()))
-        {
-            for (int fi = 0; fi < theme::fontNames.size(); ++fi)
-            {
-                pe->setUiFont (fi);
-                for (int i = 0; i < 15; ++i) { run (*p, 0.03, pinkish); pump (25); }
-                auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-                File sf = f.getSiblingFile (f.getFileNameWithoutExtension() + "-font" + String (fi) + ".png");
-                sf.deleteFile(); FileOutputStream so (sf); PNGImageFormat().writeImageToStream (im, so);
-            }
-            pe->setUiFont (4);
-            // a custom colour scheme
-            auto& st = p->apvts.state;
-            const uint32 custom[] = { 0xff2b2140, 0xff3a2f57, 0xff140f22, 0xffff8fb1, 0xff8fe3ff, 0xffb69cff, 0xfffff4fa, 0xff1b1030, 0xfff3e6ff };
-            for (int i = 0; i < theme::kCustomSlots; ++i) st.setProperty (ana::customSlot (i), (int64) custom[i], nullptr);
-            st.setProperty (ana::scheme, (int) theme::schemes().size(), nullptr);
-            pe->refreshLook();
-            for (int i = 0; i < 15; ++i) { run (*p, 0.03, pinkish); pump (25); }
-            auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-            File sf = f.getSiblingFile (f.getFileNameWithoutExtension() + "-custom-scheme.png");
-            sf.deleteFile(); FileOutputStream so (sf); PNGImageFormat().writeImageToStream (im, so);
-            pe->setScheme (0);
-        }
         struct Look { int view, fill, palette; const char* name; };
         const Look looks[] = { { 0, 1, 0, "level-ipodblue" }, { 0, 2, 3, "heat-sunset" }, { 0, 3, 0, "slices-ipodblue" },
                                { 1, 1, 4, "spectrogram-ember" } };
@@ -586,13 +571,12 @@ int main (int argc, char** argv)
             p->apvts.state.setProperty (ana::palette, lk.palette, nullptr);
             for (int i = 0; i < 40; ++i) { run (*p, 0.03, pinkish); pump (25); }
             if (lk.fill == 3)
-                for (auto* c : ed->getChildren())
-                    if (auto* d = dynamic_cast<EqDisplay*> (c))
-                    {
-                        const auto t1 = Time::getMillisecondCounterHiRes();
-                        for (int i = 0; i < 20; ++i) d->createComponentSnapshot (d->getLocalBounds(), true, 1.0f);
-                        std::printf ("      slices repaint: %.1f ms\n", (Time::getMillisecondCounterHiRes() - t1) / 20.0);
-                    }
+                if (auto* d = findDisplay (ed.get()))
+                {
+                    const auto t1 = Time::getMillisecondCounterHiRes();
+                    for (int i = 0; i < 20; ++i) d->createComponentSnapshot (d->getLocalBounds(), true, 1.0f);
+                    std::printf ("      slices repaint: %.1f ms\n", (Time::getMillisecondCounterHiRes() - t1) / 20.0);
+                }
             auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
             File sf = f.getSiblingFile (f.getFileNameWithoutExtension() + "-" + lk.name + ".png");
             sf.deleteFile();
@@ -601,11 +585,11 @@ int main (int argc, char** argv)
         }
         p->apvts.state.setProperty (ana::view, 0, nullptr); p->apvts.state.setProperty (ana::fill, 1, nullptr); p->apvts.state.setProperty (ana::palette, 0, nullptr);
         // spectrum grab: a 440 Hz tone in the analyzer; clicking its peak and dragging up should create a band there
-        EqDisplay* disp = nullptr;
-        for (auto* c : ed->getChildren()) if (auto* d = dynamic_cast<EqDisplay*> (c)) disp = d;
+        EqDisplay* disp = findDisplay (ed.get());
         p->setParam (params::id::autoMode, (float) params::autoOff);
         for (int b = 0; b < arc::kNumBands; ++b) p->setParam (params::bandId (b, "used"), 0.0f);
         p->apvts.state.setProperty (ana::peakHold, 0, nullptr);
+        pump (700); shot ("-lights-off");   // no bands: the tube and the dock are dark
         long toneN = 0;
         auto tone = [&] (int) { const long n = toneN++; const float v = (float) (0.25 * std::sin (2 * MathConstants<double>::pi * 440.0 * (double) n / 48000)) + pinkish (n).first * 0.05f; return std::make_pair (v, v); };
         for (int i = 0; i < 20; ++i) { run (*p, 0.05, tone); pump (30); }
@@ -645,7 +629,7 @@ int main (int argc, char** argv)
                 return MouseEvent (src, pt, mods, 1.0f, 0, 0, 0, 0, disp, disp, Time::getCurrentTime(), pt, Time::getCurrentTime(), 1, false);
             };
             // log axis: 20 Hz .. 20 kHz over the plot width, same as the display
-            const auto pa = disp->getLocalBounds().toFloat().reduced (8.0f, 6.0f).withTrimmedRight (26.0f).withTrimmedBottom (14.0f);
+            const auto pa = disp->plotArea();
             const float x3k = pa.getX() + pa.getWidth() * (float) (std::log (3000.0 / 20.0) / std::log (20000.0 / 20.0));
             const Point<float> at (x3k, pa.getCentreY());
             disp->mouseDown (evm (at, ModifierKeys (ModifierKeys::leftButtonModifier | ModifierKeys::altModifier | ModifierKeys::shiftModifier)));
@@ -688,9 +672,7 @@ int main (int argc, char** argv)
         auto kick = [&] (int) { const long n = na++; const float v = (float) (0.3 * std::sin (twoPi * 60 * n / 48000) + 0.12 * std::sin (twoPi * 4000 * n / 48000)) + 0.003f * (ra.nextFloat() - 0.5f); return std::make_pair (v, v); };
         auto bass = [&] (int) { const long n = nb2++; const float v = (float) (0.3 * std::sin (twoPi * 70 * n / 48000) + 0.12 * std::sin (twoPi * 700 * n / 48000)) + 0.003f * (rb.nextFloat() - 0.5f); return std::make_pair (v, v); };
         std::unique_ptr<AudioProcessorEditor> ed (pa->createEditor());
-        ed->setSize (1360, 860);
-        EqDisplay* d = nullptr;
-        for (auto* c : ed->getChildren()) if (auto* x = dynamic_cast<EqDisplay*> (c)) d = x;
+        EqDisplay* d = &dynamic_cast<PotatoEQEditor*> (ed.get())->getDisplay();
         d->setCompareNames ({ "Bass" });
         for (int i = 0; i < 80; ++i) { run (*pa, 0.03, kick); run (*pb, 0.03, bass); pump (25); }
         bool low = false, other = false;

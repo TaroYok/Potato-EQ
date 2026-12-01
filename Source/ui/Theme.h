@@ -159,6 +159,15 @@ inline void applyScheme (int index)
     chrome = Colour (c.chrome); navTop = Colour (c.navTop); navBottom = Colour (c.navBottom); navText = Colour (c.navText);
 }
 
+// Redesign 2: neon violet on smoked black glass (the colours the remaining older panels draw with).
+inline void applyNeon()
+{
+    bgTop = Colour (0xff141020); bgBottom = Colour (0xff07060b); bg = Colour (0xff0b0912); plotBg = Colour (0xff0b0912);
+    panel = Colour (0xff1c1730); panelHi = Colour (0xff2a2342); grid = Colour (0xff2a2340); gridText = Colour (0xff9e94c2);
+    text = Colour (0xfff3eeff); textDim = Colour (0xffb9aedb); accent = Colour (0xffa23cff); accent2 = Colour (0xff2fd8ff);
+    chrome = Colour (0xffdccdff); navTop = Colour (0xff2a2342); navBottom = Colour (0xff141020); navText = Colour (0xfff3eeff);
+}
+
 // Analyzer display settings live as properties on the plugin state (saved with the project).
 namespace ana
 {

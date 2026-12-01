@@ -1,410 +1,267 @@
 #include "PluginEditor.h"
-#include "Presets.h"
-#include <map>
 
 using namespace juce;
+namespace L = neon::layout;
 
 PotatoEQEditor::PotatoEQEditor (PotatoEQProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), display (p), bandPanel (p), loudness (p), autoPanel (p)
+    : AudioProcessorEditor (&p), proc (p), display (p), dock (p), meter (p)
 {
-    theme::applySchemeFromState (proc.apvts.state);
     ++theme::openEditors();
-    theme::setUiFont (ana::get (proc.apvts.state, ana::uiFont, 4));
-    lnf.refreshColours();
+    theme::setUiFont (2);   // Inter
+    theme::applyNeon();
     setLookAndFeel (&lnf);
-    auto& s = proc.apvts;
+    auto& st = proc.apvts.state;
+    if (! st.hasProperty (neon::themeId)) st.setProperty (neon::themeId, neon::globalSettings().getIntValue ("theme", 0), nullptr);
+    if (! st.hasProperty (ana::fill)) st.setProperty (ana::fill, 1, nullptr);   // neon gel spectrum
+    st.setProperty (ana::freeze, 0, nullptr);                                     // freeze is momentary (not saved)
 
-    fillCombo (phase, s, params::id::phaseMode);   aPhase = std::make_unique<APVTS::ComboBoxAttachment> (s, params::id::phaseMode, phase);
-    fillCombo (analyzer, s, params::id::analyzer); aAnalyzer = std::make_unique<APVTS::ComboBoxAttachment> (s, params::id::analyzer, analyzer);
-    fillCombo (range, s, params::id::range);       aRange = std::make_unique<APVTS::ComboBoxAttachment> (s, params::id::range, range);
-    phase.setTooltip ("Zero Latency: classic minimum-phase EQ.  Linear Phase: no phase shift (good for mastering), adds latency.");
-    analyzer.setTooltip ("Spectrum analyzer: before and/or after the EQ.");
-    range.setTooltip ("Vertical zoom of the EQ display.");
+    addAndMakeVisible (glass);
+    glass.addAndMakeVisible (header);
+    glass.addAndMakeVisible (display);
+    glass.addAndMakeVisible (dock);
+    glass.addAndMakeVisible (meter);
+    addChildComponent (popovers);   // above the glass, so its reflections don't paint over menus
+    glass.addMouseListener (this, true);
+    popovers.addMouseListener (this, true);
 
-    for (auto* sl : { &scale, &out })
-    {
-        sl->setSliderStyle (Slider::LinearHorizontal);
-        sl->setTextBoxStyle (Slider::TextBoxRight, false, 52, 18);
-        sl->setColour (Slider::trackColourId, theme::accent);
-        addAndMakeVisible (*sl);
-    }
-    aScale = std::make_unique<APVTS::SliderAttachment> (s, params::id::gainScale, scale);
-    aOut = std::make_unique<APVTS::SliderAttachment> (s, params::id::outGain, out);
-    scale.setTooltip ("Scales the gain of every band (100% = as drawn).");
-    scaleL.setText ("Scale", dontSendNotification); outL.setText ("Out", dontSendNotification);
-    for (auto* l : { &scaleL, &outL }) { l->setColour (Label::textColourId, theme::textDim); l->setJustificationType (Justification::centredRight); addAndMakeVisible (*l); }
-    aAutoGain = std::make_unique<APVTS::ButtonAttachment> (s, params::id::autoGain, autoGain);
-    aExperimental = std::make_unique<APVTS::ButtonAttachment> (s, params::id::experimental, experimental);
-    experimental.setTooltip ("Shows tools that are still being tuned, like the Auto EQ. While this is off they're hidden and do nothing.");
-    experimental.onStateChange = [this] { updateExperimental(); };
-    addAndMakeVisible (experimental);
-    autoGain.setTooltip ("Keeps the perceived level steady while you EQ, so louder doesn't fool you into thinking better.");
-
-    // analyzer extras: freeze is momentary (not saved), the rest is saved with the project
-    proc.apvts.state.setProperty (ana::freeze, 0, nullptr);
-    freeze.setTooltip ("Freeze the spectrum analyzer.");
-    freeze.onClick = [this] { proc.apvts.state.setProperty (ana::freeze, freeze.getToggleState() ? 1 : 0, nullptr); };
-    anaMenu.setTooltip ("Analyzer resolution, speed, tilt, range and peak hold.");
-    anaMenu.onClick = [this] { showAnalyzerMenu(); };
-    presetBtn.setTooltip ("Factory presets: character EQs, instruments, vocals, mastering and filter sweeps.");
-    presetBtn.onClick = [this] { showPresetMenu(); };
-    if (proc.getCurrentProgram() > 0) presetBtn.setButtonText (presets::all()[(size_t) proc.getCurrentProgram()].name);
-
-    for (auto* c : { (Component*) &phase, (Component*) &analyzer, (Component*) &range, (Component*) &autoGain,
-                     (Component*) &freeze, (Component*) &anaMenu, (Component*) &presetBtn,
-                     (Component*) &display, (Component*) &loudness, (Component*) &autoPanel })
-        addAndMakeVisible (*c);
-    addAndMakeVisible (bandPanel);   // fixed box under the display
-    addAndMakeVisible (meters);
-
-    display.onSelectionChanged = [this] (int b) { bandPanel.setBand (b); };
-    bandPanel.onDelete = [this] (int b)
+    display.onSelectionChanged = [this] (int b) { dock.setBand (b); };
+    dock.onDelete = [this] (int b)
     {
         proc.setParam (params::bandId (b, "used"), 0.0f);
         proc.setParam (params::bandId (b, "gain"), 0.0f);
         display.setSelected (-1);
     };
+    dock.showPopover = [this] (std::unique_ptr<Component> c, Rectangle<int> a, bool right) { showPopover (std::move (c), a + dock.getPosition(), right); };
+    meter.showPopover = [this] (std::unique_ptr<Component> c, Rectangle<int> a, bool right) { showPopover (std::move (c), a + meter.getPosition(), right); };
+    header.onPresets = [this] { showPresets(); };
+    header.onSettings = [this] { showSettings(); };
+    header.onAutoEq = [this] { showAutoEq(); };
+    header.onSaveAs = [this] { askPresetName(); };
+    popovers.onClose = [this] { header.setOpen (0); };
+    presets.onLoaded = [this] (int sel, const String& msg)
+    {
+        display.setSelected (sel);
+        if (msg.isNotEmpty()) display.showMessage (msg);
+        header.refresh();
+    };
 
-    setResizable (true, true);
-    setResizeLimits (1340, 800, 2000, 1300);
-    autoPanel.setVisible (experimental.getToggleState());
-    setSize (1360, 860);
-}
+    lightsOn = false;
+    for (int b = 0; b < arc::kNumBands; ++b) if (proc.bandSettings (b).used) lightsOn = true;
+    light = lightsOn ? 1.0f : 0.0f;
+    lightTime = 1.0;
 
-void PotatoEQEditor::updateExperimental()
-{
-    const bool on = experimental.getToggleState();
-    if (autoPanel.isVisible() != on) { autoPanel.setVisible (on); resized(); }
+    setResizable (false, false);
+    const float sc = (float) neon::globalSettings().getDoubleValue ("uiScale", 1.0);
+    int idx = 2;
+    for (int i = 0; i < (int) neon::scales.size(); ++i) if (std::abs (neon::scales[(size_t) i] - sc) < 0.01f) idx = i;
+    setUiScaleIndex (idx);
+    lastTick = Time::getMillisecondCounter();
+    startTimerHz (30);
 }
 
 PotatoEQEditor::~PotatoEQEditor()
 {
+    stopTimer();
+    glass.removeMouseListener (this);
+    popovers.removeMouseListener (this);
     setLookAndFeel (nullptr);
-    // release the embedded fonts with the last window, before JUCE's own font cache goes away at unload
     if (--theme::openEditors() == 0) { theme::uiRegular() = nullptr; theme::uiBold() = nullptr; }
 }
 
+int PotatoEQEditor::themeIndex() const { return jlimit (0, 1, (int) proc.apvts.state.getProperty (neon::themeId, 0)); }
 
-void PotatoEQEditor::showAnalyzerMenu()
+void PotatoEQEditor::setTheme (int t)
 {
-    auto& st = proc.apvts.state;
-    PopupMenu m, res, spd, tlt, rng, smo, vw, fl, col, sch;
-    auto fill = [&] (PopupMenu& sub, const StringArray& names, const Identifier& id, int def, int base)
-    {
-        const int cur = ana::get (st, id, def);
-        for (int i = 0; i < names.size(); ++i) sub.addItem (base + i, names[i], true, cur == i);
-    };
-    fill (res, ana::resolutionNames, ana::resolution, 2, 100);
-    fill (spd, ana::speedNames, ana::speed, 1, 200);
-    fill (tlt, ana::tiltNames, ana::tilt, 2, 300);
-    fill (rng, ana::rangeNames, ana::range, 1, 400);
-    fill (smo, ana::smoothingNames, ana::smoothing, 2, 500);
-    fill (vw, ana::viewNames, ana::view, 0, 600);
-    fill (fl, ana::fillNames, ana::fill, 1, 700);
-    {
-        const int cur = ana::get (st, ana::palette, 0);
-        for (int i = 0; i < (int) theme::palettePresets().size(); ++i) col.addItem (800 + i, theme::palettePresets()[(size_t) i].name, true, cur == i);
-        col.addSeparator();
-        col.addItem (899, "Custom colours...", true, cur >= (int) theme::palettePresets().size());
-    }
-    {
-        const int cur = ana::get (st, ana::scheme, 0);
-        for (int i = 0; i < (int) theme::schemes().size(); ++i) sch.addItem (950 + i, theme::schemes()[(size_t) i].name, true, cur == i);
-        sch.addSeparator();
-        sch.addItem (990, "Custom colours...", true, cur >= (int) theme::schemes().size());
-    }
-    m.addSectionHeader ("Look");
-    m.addSubMenu ("Colour scheme", sch);
-    {
-        PopupMenu fm;
-        const int cur = ana::get (st, ana::uiFont, 4);
-        for (int i = 0; i < theme::fontNames.size(); ++i) fm.addItem (1100 + i, theme::fontNames[i], true, cur == i);
-        m.addSubMenu ("Font", fm);
-    }
-    {
-        PopupMenu un;
-        const int cur = ana::get (st, ana::units, 0);
-        for (int i = 0; i < ana::unitNames.size(); ++i) un.addItem (1000 + i, ana::unitNames[i], true, cur == i);
-        m.addSubMenu ("Meter units", un);
-    }
-    m.addSubMenu ("View", vw);
-    m.addSubMenu ("Fill style", fl);
-    m.addSubMenu ("Colours", col);
-    m.addSectionHeader ("Analyzer");
-    m.addSubMenu ("Resolution", res);
-    m.addSubMenu ("Speed", spd);
-    m.addSubMenu ("Tilt", tlt);
-    m.addSubMenu ("Range", rng);
-    m.addSubMenu ("Smoothing", smo);
-    m.addSeparator();
-    m.addItem (1, "Peak hold", true, ana::get (st, ana::peakHold, 0) != 0);
-    m.addItem (2, "Clear peak hold");
-    m.addItem (6, "Note grid (C1, C2 ...)", true, ana::get (st, ana::noteGrid, 1) != 0);
-    m.addSeparator();
-    m.addItem (3, "Show sidechain spectrum", true, ana::get (st, ana::showSc, 1) != 0);
-    m.addItem (5, "Highlight collisions with sidechain", true, ana::get (st, ana::collide, 1) != 0);
-    SafePointer<PotatoEQEditor> safe (this);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&anaMenu), [safe] (int r)
-    {
-        if (safe == nullptr || r == 0) return;
-        auto& s = safe->proc.apvts.state;
-        if (r >= 1100) { safe->setUiFont (r - 1100); return; }
-        if (r >= 1000) { s.setProperty (ana::units, r - 1000, nullptr); return; }
-        if (r == 990) { safe->showSchemeDialog(); return; }
-        if (r >= 950) { safe->setScheme (r - 950); return; }
-        if (r == 899) { safe->showColourDialog(); return; }
-        if (r >= 800) { s.setProperty (ana::palette, r - 800, nullptr); return; }
-        if (r >= 700) { s.setProperty (ana::fill, r - 700, nullptr); return; }
-        if (r >= 600) { s.setProperty (ana::view, r - 600, nullptr); return; }
-        if (r == 1) { s.setProperty (ana::peakHold, ana::get (s, ana::peakHold, 0) ? 0 : 1, nullptr); safe->display.clearPeakHold(); }
-        else if (r == 2) safe->display.clearPeakHold();
-        else if (r == 6) s.setProperty (ana::noteGrid, ana::get (s, ana::noteGrid, 1) ? 0 : 1, nullptr);
-        else if (r == 3) s.setProperty (ana::showSc, ana::get (s, ana::showSc, 1) ? 0 : 1, nullptr);
-        else if (r == 5) s.setProperty (ana::collide, ana::get (s, ana::collide, 1) ? 0 : 1, nullptr);
-        else if (r >= 500) s.setProperty (ana::smoothing, r - 500, nullptr);
-        else if (r >= 400) s.setProperty (ana::range, r - 400, nullptr);
-        else if (r >= 300) s.setProperty (ana::tilt, r - 300, nullptr);
-        else if (r >= 200) s.setProperty (ana::speed, r - 200, nullptr);
-        else if (r >= 100) s.setProperty (ana::resolution, r - 100, nullptr);
-    });
+    proc.apvts.state.setProperty (neon::themeId, jlimit (0, 1, t), nullptr);
+    neon::globalSettings().setValue ("theme", jlimit (0, 1, t));
+    neon::globalSettings().saveIfNeeded();
+    glass.repaint();
 }
 
-void PotatoEQEditor::showPresetMenu()
+void PotatoEQEditor::setUiScaleIndex (int i)
 {
-    PopupMenu m;
-    std::map<String, PopupMenu> cats;
-    StringArray order;
-    const auto& all = presets::all();
-    for (int i = 0; i < (int) all.size(); ++i)
-    {
-        const String c = all[(size_t) i].category;
-        if (! order.contains (c)) order.add (c);
-        cats[c].addItem (i + 1, all[(size_t) i].name, true, proc.getCurrentProgram() == i);
-    }
-    for (auto& c : order) m.addSubMenu (c, cats[c]);
-    SafePointer<PotatoEQEditor> safe (this);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&presetBtn), [safe] (int r)
-    {
-        if (safe == nullptr || r == 0) return;
-        const auto& p = presets::all()[(size_t) (r - 1)];
-        safe->proc.applyPreset (r - 1);
-        safe->presetBtn.setButtonText (p.name);
-        safe->display.setSelected (p.selectBand);
-        if (String (p.hint).isNotEmpty()) safe->display.showMessage (String (p.name) + ":  " + p.hint);
-    });
-}
-
-// Pick the lightest (loud) and darkest (quiet) colour of the analyzer gradient.
-class ColourDialog : public Component, private ChangeListener
-{
-public:
-    explicit ColourDialog (ValueTree st) : state (st)
-    {
-        const auto pal = theme::paletteFrom (state);
-        for (auto* cs : { &light, &dark })
-        {
-            cs->setColour (ColourSelector::backgroundColourId, Colours::transparentBlack);
-            cs->addChangeListener (this);
-            addAndMakeVisible (*cs);
-        }
-        light.setCurrentColour (pal.light, dontSendNotification);
-        dark.setCurrentColour (pal.dark, dontSendNotification);
-        setSize (520, 330);
-    }
-    void paint (Graphics& g) override
-    {
-        g.setColour (theme::text); g.setFont (theme::font (13.0f, true));
-        g.drawText ("Lightest  (loud)", 10, 6, 240, 18, Justification::centredLeft);
-        g.drawText ("Darkest  (quiet)", 270, 6, 240, 18, Justification::centredLeft);
-        const auto pal = theme::paletteFrom (state);
-        auto bar = Rectangle<float> (10, (float) getHeight() - 28, (float) getWidth() - 20, 16);
-        ColourGradient grad (pal.light, bar.getX(), 0, pal.dark, bar.getRight(), 0, false);
-        grad.addColour (0.5, pal.mid);
-        g.setGradientFill (grad); g.fillRoundedRectangle (bar, 8);
-    }
-    void resized() override
-    {
-        light.setBounds (10, 26, 240, getHeight() - 64);
-        dark.setBounds (270, 26, 240, getHeight() - 64);
-    }
-
-private:
-    void changeListenerCallback (ChangeBroadcaster*) override
-    {
-        state.setProperty (ana::customLight, (int64) light.getCurrentColour().getARGB(), nullptr);
-        state.setProperty (ana::customDark, (int64) dark.getCurrentColour().getARGB(), nullptr);
-        state.setProperty (ana::palette, (int) theme::palettePresets().size(), nullptr);   // = custom
-        repaint();
-    }
-    ValueTree state;
-    ColourSelector light { ColourSelector::showColourspace | ColourSelector::showColourAtTop },
-                   dark  { ColourSelector::showColourspace | ColourSelector::showColourAtTop };
-};
-
-void PotatoEQEditor::setScheme (int i)
-{
-    auto& st = proc.apvts.state;
-    st.setProperty (ana::scheme, i, nullptr);
-    st.setProperty (ana::palette, theme::schemes()[(size_t) i].palette, nullptr);   // matching analyzer colours (still changeable)
-    theme::applyScheme (i);
-    lnf.refreshColours();
-    sendLookAndFeelChange();
-    repaint();
-}
-
-void PotatoEQEditor::refreshLook()
-{
-    theme::applySchemeFromState (proc.apvts.state);
-    lnf.refreshColours();
-    sendLookAndFeelChange();
-    repaint();
-}
-
-void PotatoEQEditor::setUiFont (int i)
-{
-    proc.apvts.state.setProperty (ana::uiFont, i, nullptr);
-    theme::setUiFont (i);
-    sendLookAndFeelChange();
+    i = jlimit (0, (int) neon::scales.size() - 1, i);
+    scale = neon::scales[(size_t) i];
+    neon::globalSettings().setValue ("uiScale", (double) scale);
+    neon::globalSettings().saveIfNeeded();
+    setSize (roundToInt (L::width * scale), roundToInt (L::height * scale));
     resized();
-    repaint();
-}
-
-// Custom interface colours: pick a part of the interface on the left, its colour on the right.
-class SchemeDialog : public Component, private ChangeListener
-{
-public:
-    SchemeDialog (ValueTree st, std::function<void()> changed) : state (st), onChanged (std::move (changed))
-    {
-        // start from whatever is on screen right now
-        const int cur = ana::get (state, ana::scheme, 0);
-        if (cur < (int) theme::schemes().size())
-        {
-            const auto k = theme::slotsFromScheme (cur);
-            for (int i = 0; i < theme::kCustomSlots; ++i) state.setProperty (ana::customSlot (i), (int64) k[(size_t) i].getARGB(), nullptr);
-            state.setProperty (ana::scheme, (int) theme::schemes().size(), nullptr);
-            onChanged();
-        }
-        for (int i = 0; i < theme::kCustomSlots; ++i)
-        {
-            auto* b = slots.add (new TextButton (theme::customSlotNames[i]));
-            b->setClickingTogglesState (true);
-            b->setRadioGroupId (77);
-            b->onClick = [this, i] { select (i); };
-            addAndMakeVisible (b);
-        }
-        picker.setColour (ColourSelector::backgroundColourId, Colours::transparentBlack);
-        picker.addChangeListener (this);
-        addAndMakeVisible (picker);
-        setSize (470, 300);
-        slots[0]->setToggleState (true, dontSendNotification);
-        select (0);
-    }
-    void paint (Graphics& g) override
-    {
-        for (int i = 0; i < slots.size(); ++i)
-        {
-            auto sw = slots[i]->getBounds().toFloat().removeFromRight (18.0f).reduced (3.0f, 5.0f);
-            g.setColour (colourOf (i)); g.fillRoundedRectangle (sw, 3.0f);
-            g.setColour (Colours::white.withAlpha (0.4f)); g.drawRoundedRectangle (sw, 3.0f, 1.0f);
-        }
-    }
-    void resized() override
-    {
-        auto r = getLocalBounds().reduced (8);
-        auto left = r.removeFromLeft (180);
-        for (auto* b : slots) { b->setBounds (left.removeFromTop (28).withTrimmedRight (20)); left.removeFromTop (3); }
-        picker.setBounds (r.withTrimmedLeft (8));
-    }
-
-private:
-    Colour colourOf (int i) const { return Colour ((uint32) (int64) state.getProperty (ana::customSlot (i), (int64) 0xff808080)); }
-    void select (int i) { current = i; picker.setCurrentColour (colourOf (i), dontSendNotification); repaint(); }
-    void changeListenerCallback (ChangeBroadcaster*) override
-    {
-        state.setProperty (ana::customSlot (current), (int64) picker.getCurrentColour().getARGB(), nullptr);
-        onChanged();
-        repaint();
-    }
-    ValueTree state;
-    std::function<void()> onChanged;
-    OwnedArray<TextButton> slots;
-    ColourSelector picker { ColourSelector::showColourspace | ColourSelector::showColourAtTop | ColourSelector::showSliders };
-    int current = 0;
-};
-
-void PotatoEQEditor::showSchemeDialog()
-{
-    SafePointer<PotatoEQEditor> safe (this);
-    CallOutBox::launchAsynchronously (std::make_unique<SchemeDialog> (proc.apvts.state, [safe] { if (safe != nullptr) safe->refreshLook(); }),
-                                      anaMenu.getScreenBounds(), nullptr);
-}
-
-void PotatoEQEditor::showColourDialog()
-{
-    CallOutBox::launchAsynchronously (std::make_unique<ColourDialog> (proc.apvts.state), anaMenu.getScreenBounds(), nullptr);
-}
-
-void PotatoEQEditor::paint (Graphics& g)
-{
-    auto b = getLocalBounds().toFloat();
-    // glossy black glass with a diagonal reflection, like the face of an iPod touch
-    g.setGradientFill (ColourGradient (theme::bgTop, 0, 0, theme::bgBottom, 0, b.getBottom(), false));
-    g.fillAll();
-    Path refl;
-    refl.startNewSubPath (0, 0); refl.lineTo (b.getWidth() * 0.62f, 0); refl.lineTo (b.getWidth() * 0.30f, b.getHeight()); refl.lineTo (0, b.getHeight()); refl.closeSubPath();
-    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.045f), 0, 0, Colours::white.withAlpha (0.0f), b.getWidth() * 0.45f, b.getHeight() * 0.6f, false));
-    g.fillPath (refl);
-
-    // iPhone OS style navigation bar: slate-blue gloss, chrome edge
-    auto head = b.removeFromTop (44.0f).reduced (6.0f, 4.0f);
-    g.setGradientFill (ColourGradient (theme::navTop, 0, head.getY(), theme::navBottom, 0, head.getBottom(), false));
-    g.fillRoundedRectangle (head, theme::radius);
-    auto gloss = head.withHeight (head.getHeight() * 0.5f);
-    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.30f), 0, gloss.getY(), Colours::white.withAlpha (0.08f), 0, gloss.getBottom(), false));
-    g.fillRoundedRectangle (gloss, theme::radius);
-    g.setColour (Colours::black.withAlpha (0.45f));
-    g.drawRoundedRectangle (head, theme::radius, 1.0f);
-
-    // engraved logo
-    auto top = getLocalBounds().removeFromTop (44).reduced (16, 0);
-    auto logo = top.removeFromLeft (124);
-    g.setFont (theme::font (21.0f, true));
-    const bool lightBar = theme::navText.getBrightness() < 0.5f;
-    g.setColour (lightBar ? Colours::white.withAlpha (0.6f) : Colours::black.withAlpha (0.45f));   // engraving
-    g.drawText ("POTATO", logo.translated (0, lightBar ? 1 : -1).withWidth (84), Justification::centredLeft);
-    g.setColour (theme::navText);
-    g.drawText ("POTATO", logo.withWidth (84), Justification::centredLeft);
-    g.setFont (theme::font (21.0f));
-    g.setColour (theme::navText.withAlpha (0.85f));
-    g.drawText ("EQ", logo.withTrimmedLeft (84), Justification::centredLeft);
 }
 
 void PotatoEQEditor::resized()
 {
-    auto r = getLocalBounds();
-    auto top = r.removeFromTop (44).reduced (10, 9);
-    top.removeFromLeft (128);
-    presetBtn.setBounds (top.removeFromLeft (130)); top.removeFromLeft (8);
-    phase.setBounds (top.removeFromLeft (118)); top.removeFromLeft (8);
-    analyzer.setBounds (top.removeFromLeft (100)); top.removeFromLeft (6);
-    anaMenu.setBounds (top.removeFromLeft (86)); top.removeFromLeft (6);
-    freeze.setBounds (top.removeFromLeft (72)); top.removeFromLeft (8);
-    range.setBounds (top.removeFromLeft (70)); top.removeFromLeft (10);
-    autoGain.setBounds (top.removeFromLeft (96));
-    experimental.setBounds (top.removeFromRight (140)); top.removeFromRight (10);
-    out.setBounds (top.removeFromRight (128)); outL.setBounds (top.removeFromRight (32));
-    top.removeFromRight (6);
-    scale.setBounds (top.removeFromRight (128)); scaleL.setBounds (top.removeFromRight (40));
+    glass.setBounds (0, 0, L::width, L::height);
+    glass.setTransform (AffineTransform::scale (scale));
+    header.setBounds (0, L::headerCentre - 30, L::width, 60);
+    display.setBounds (L::analyzer);
+    dock.setBounds (L::dock);
+    meter.setBounds (L::meter);
+    popovers.setBounds (0, 0, L::width, L::height);
+    popovers.setTransform (AffineTransform::scale (scale));
+}
 
-    r.reduce (10, 0); r.removeFromBottom (10);
-    auto side = r.removeFromRight (290);
-    r.removeFromRight (10);
-    loudness.setBounds (autoPanel.isVisible() ? side.removeFromTop (440) : side);
-    side.removeFromTop (10);
-    autoPanel.setBounds (side);
-    bandPanel.setBounds (r.removeFromBottom (BandPanel::kHeight + 8));
-    r.removeFromBottom (8);
-    meters.setBounds (r.removeFromRight (92));
-    r.removeFromRight (8);
-    display.setBounds (r);
+void PotatoEQEditor::paint (Graphics& g) { g.fillAll (neon::page); }
+
+void PotatoEQEditor::mouseDown (const MouseEvent&) { proc.undo.beginNewTransaction(); }
+
+// ---------------------------------------------------------------- glass
+const PotatoEQEditor::Glass::Cache& PotatoEQEditor::Glass::sized (Graphics& g)
+{
+    const float ps = jlimit (0.25f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int t = ed.themeIndex();
+    if (std::abs (ps - cache.ps) > 0.001f || t != cache.theme)
+    {
+        cache.ps = ps; cache.theme = t;
+        const int w = roundToInt (L::width * ps), h = roundToInt (L::height * ps);
+        auto fit = [w, h] (const Image& src) { return src.rescaled (w, h, Graphics::highResamplingQuality); };
+        cache.off = fit (neon::panelImage (t, 0));
+        cache.rest = fit (neon::panelImage (t, 1));
+        cache.peak = fit (neon::panelImage (t, 2));
+        if (cache.ovOff.getWidth() != w) { cache.ovOff = fit (neon::overlayImage (false)); cache.ovOn = fit (neon::overlayImage (true)); }
+    }
+    return cache;
+}
+
+void PotatoEQEditor::Glass::blit (Graphics& g, const Image& img, float alpha) const
+{
+    if (alpha <= 0.002f || ! img.isValid()) return;
+    g.setOpacity (jlimit (0.0f, 1.0f, alpha));
+    g.drawImageTransformed (img, AffineTransform::scale (1.0f / cache.ps));
+    g.setOpacity (1.0f);
+}
+
+void PotatoEQEditor::Glass::paint (Graphics& g)
+{
+    const auto& c = sized (g);
+    g.setOpacity (1.0f);
+    g.drawImageTransformed (c.off, AffineTransform::scale (1.0f / c.ps));
+    blit (g, c.rest, ed.light);
+    blit (g, c.peak, ed.light * ed.pump);
+}
+
+void PotatoEQEditor::Glass::paintOverChildren (Graphics& g)
+{
+    // faint sheet reflections over the windows (the glass covers everything)
+    const auto& c = sized (g);
+    blit (g, c.ovOff, 1.0f - ed.light);
+    blit (g, c.ovOn, ed.light);
+}
+
+void PotatoEQEditor::repaintFrame()
+{   // only the glass around the windows: the windows themselves don't change with the pump
+    glass.repaint (0, 0, L::width, L::analyzer.getY());
+    glass.repaint (0, L::dock.getBottom(), L::width, L::height - L::dock.getBottom());
+    glass.repaint (0, L::analyzer.getY(), L::analyzer.getX(), L::dock.getBottom() - L::analyzer.getY());
+    glass.repaint (L::analyzer.getX(), L::analyzer.getBottom(), L::analyzer.getWidth(), L::dock.getY() - L::analyzer.getBottom());
+    glass.repaint (L::analyzer.getRight(), L::analyzer.getY(), L::meter.getX() - L::analyzer.getRight(), L::dock.getBottom() - L::analyzer.getY());
+    glass.repaint (L::meter.getRight(), L::analyzer.getY(), L::width - L::meter.getRight(), L::dock.getBottom() - L::analyzer.getY());
+}
+
+void PotatoEQEditor::timerCallback()
+{
+    const auto now = Time::getMillisecondCounter();
+    const float dt = jlimit (0.001f, 0.2f, (float) (now - lastTick) / 1000.0f);
+    lastTick = now;
+
+    // lights follow the bands: off with none, a short flicker as the first one appears
+    bool any = false;
+    for (int b = 0; b < arc::kNumBands && ! any; ++b) any = proc.bandSettings (b).used;
+    if (any != lightsOn) { lightsOn = any; lightTime = 0.0; }
+    const float before = light;
+    if (lightTime < 1.0)
+    {
+        lightTime += dt;
+        const float t = (float) lightTime;
+        if (lightsOn)
+        {   // warm up over ~400 ms with one soft flicker
+            if (t < 0.14f) light = 0.55f * t / 0.14f;
+            else if (t < 0.17f) light = 0.55f - (0.17f * (t - 0.14f) / 0.03f);
+            else if (t < 0.40f) light = 0.38f + 0.62f * (t - 0.17f) / 0.23f;
+            else { light = 1.0f; lightTime = 1.0; }
+        }
+        else
+        {
+            light = jmax (0.0f, 1.0f - t / 0.25f);
+            if (t >= 0.25f) lightTime = 1.0;
+        }
+    }
+    else light = lightsOn ? 1.0f : 0.0f;
+
+    // light pump: peaks above about -6 dBFS push the tube up to its full brightness, ~15 ms in, ~300 ms out
+    const auto& st = proc.apvts.state;
+    const bool pumpOn = (int) st.getProperty (neon::pumpOn, 1) != 0;
+    const float amount = (float) (int) st.getProperty (neon::pumpAmount, 70) / 100.0f;
+    const float pk = proc.takeOutputPeak();
+    const float pkDb = Decibels::gainToDecibels (pk, -100.0f);
+    const float k = jlimit (0.0f, 1.0f, (pkDb + 6.0f) / 6.0f);
+    env = jmax (k, env * std::exp (-dt / 0.3f));
+    pump = pumpOn ? env * amount : 0.0f;
+
+    if (std::abs (light - before) > 0.0005f) glass.repaint();
+    else if (std::abs (pump - lastPump) > 0.01f && light > 0.001f) repaintFrame();
+    if (std::abs (pump - lastPump) > 0.01f) lastPump = pump;
+}
+
+// ---------------------------------------------------------------- popovers
+void PotatoEQEditor::showPopover (std::unique_ptr<Component> c, Rectangle<int> anchor, bool alignRight, int which)
+{
+    popovers.show (std::move (c), anchor, alignRight);
+    header.setOpen (which);
+}
+
+void PotatoEQEditor::showPresets()
+{
+    if (popovers.isOpen() && dynamic_cast<PresetBrowser*> (popovers.content()) != nullptr) { popovers.close(); return; }
+    SafePointer<PotatoEQEditor> safe (this);
+    auto b = std::make_unique<PresetBrowser> (presets, [safe] { if (safe != nullptr) safe->popovers.close(); },
+                                              [safe] { if (safe != nullptr) { safe->popovers.close(); safe->askPresetName(); } });
+    showPopover (std::move (b), header.presetBounds().translated (-36, header.getY()), false, 1);
+}
+
+void PotatoEQEditor::showSettings()
+{
+    if (popovers.isOpen() && dynamic_cast<SettingsSheet*> (popovers.content()) != nullptr) { popovers.close(); return; }
+    SafePointer<PotatoEQEditor> safe (this);
+    SettingsSheet::Callbacks cb;
+    cb.theme = [safe] (int t) { if (safe != nullptr) safe->setTheme (t); };
+    cb.scale = [safe] (int i)
+    {   // resize after the click has been handled
+        MessageManager::callAsync ([safe, i] { if (safe != nullptr) { safe->popovers.close(); safe->setUiScaleIndex (i); } });
+    };
+    cb.clearPeak = [safe] { if (safe != nullptr) safe->display.clearPeakHold(); };
+    showPopover (std::make_unique<SettingsSheet> (proc, std::move (cb)), header.cogBounds().translated (0, header.getY()), true, 2);
+}
+
+class AutoEqSheet : public neon::PopoverPanel
+{
+public:
+    explicit AutoEqSheet (PotatoEQProcessor& p) : panel (p) { addAndMakeVisible (panel); setSize (320, 470); }
+    void resized() override { panel.setBounds (getLocalBounds().reduced (8)); }
+    AutoPanel panel;
+};
+
+void PotatoEQEditor::showAutoEq()
+{
+    if (popovers.isOpen() && dynamic_cast<AutoEqSheet*> (popovers.content()) != nullptr) { popovers.close(); return; }
+    showPopover (std::make_unique<AutoEqSheet> (proc), header.autoEqBounds().translated (0, header.getY()), true, 3);
+}
+
+void PotatoEQEditor::askPresetName()
+{
+    auto* w = new AlertWindow ("Save preset", "Name for this preset:", MessageBoxIconType::NoIcon, this);
+    w->setLookAndFeel (&lnf);
+    w->addTextEditor ("name", presets.currentName() == "Default (flat)" ? String ("My preset") : presets.currentName());
+    w->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
+    w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+    SafePointer<PotatoEQEditor> safe (this);
+    w->enterModalState (true, ModalCallbackFunction::create ([safe, w] (int r)
+    {
+        if (safe != nullptr && r == 1)
+        {
+            if (! safe->presets.saveAs (w->getTextEditorContents ("name")))
+                safe->display.showMessage ("Couldn't save the preset. Try another name.");
+            else safe->display.showMessage ("Saved " + safe->presets.currentName());
+            safe->header.refresh();
+        }
+    }), true);
 }

@@ -64,7 +64,16 @@ public:
     void setStateInformation (const void*, int) override;
 
     // ---- used by the editor (message thread) ----
+    juce::UndoManager undo { 30000, 60 };   // parameter edits made in the editor (declared before apvts, which uses it)
     juce::AudioProcessorValueTreeState apvts;
+    // A/B: two parameter snapshots to compare (not saved with the project)
+    int abSlot() const { return currentAB; }
+    void selectAB (int slot);
+    void copyABToOther();
+    // sets every parameter found in a saved state (used by A/B and user presets); other settings are kept
+    void loadParametersFrom (const juce::ValueTree& state);
+    // largest output sample since the last call (drives the light pump)
+    float takeOutputPeak() { return outPeak.exchange (0.0f); }
     SampleFifo preFifo, postFifo, scFifo;
     arc::LoudnessMeter meter, preMeter;   // output, and after-EQ/before-gain (used by auto level)
     arc::LoudnessMeter inMeter;           // plugin input, for the In meter
@@ -170,6 +179,9 @@ private:
     juce::dsp::FFT shareFft { 12 };
     void updateShare();
     int currentPreset = 0;
+    std::array<juce::ValueTree, 2> abStates;
+    int currentAB = 0;
+    std::atomic<float> outPeak { 0.0f };
     mutable juce::SpinLock refLock;
     std::array<double, arc::kSpecBins> refPower {};
     juce::String refName, refMessage;

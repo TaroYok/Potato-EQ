@@ -34,6 +34,9 @@ public:
     juce::Point<float> bandNodePosition (int b) const { return nodePosition (bands[(size_t) b]); }
     void showMessage (const juce::String& m) { message = m; messageUntil = juce::Time::getMillisecondCounter() + 5000; repaint(); }
     std::function<void (int)> onSelectionChanged;
+    juce::Rectangle<float> plotArea() const;     // the curve area (the frequency labels sit in a strip below it)
+    static constexpr int kFreqStrip = 38;
+    juce::TextButton& compareButton() { return compareBtn; }
 
 private:
     struct Spectrum
@@ -49,7 +52,6 @@ private:
     void findPeakNear (juce::Point<float>);
     const Spectrum* grabSource() const;
 
-    juce::Rectangle<float> plotArea() const;
     float xForFreq (double f) const;
     double freqForX (float x) const;
     float yForGain (double db) const;

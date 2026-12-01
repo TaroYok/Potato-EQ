@@ -11,7 +11,7 @@ PotatoEQProcessor::PotatoEQProcessor()
                                        .withOutput ("Output", AudioChannelSet::stereo(), true)
                                        .withInput ("Sidechain", AudioChannelSet::stereo(), false)),
       Thread ("PotatoEQ worker"),
-      apvts (*this, nullptr, "PotatoEQ", params::createLayout())
+      apvts (*this, &undo, "PotatoEQ", params::createLayout())
 {
     for (int b = 0; b < arc::kNumBands; ++b) bandParams[(size_t) b].attach (apvts, b);
     pOut = apvts.getRawParameterValue (params::id::outGain);
@@ -356,6 +356,11 @@ void PotatoEQProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer
 
     if (meterResetRequest.exchange (false)) meter.reset();
     meter.process (buffer.getArrayOfReadPointers(), numCh, n);
+    {
+        float pk = 0.0f;
+        for (int ch = 0; ch < numCh; ++ch) pk = jmax (pk, buffer.getMagnitude (ch, 0, n));
+        if (pk > outPeak.load (std::memory_order_relaxed)) outPeak.store (pk, std::memory_order_relaxed);
+    }
     pushMono (postFifo);
     shareFifo.push (monoScratch.data(), n);
 }
@@ -709,6 +714,35 @@ void PotatoEQProcessor::setCurrentProgram (int i)
 {
     // ignore re-selecting the current program: some hosts do that after restoring a project
     if (i != currentPreset && isPositiveAndBelow (i, getNumPrograms())) applyPreset (i);
+}
+
+void PotatoEQProcessor::loadParametersFrom (const ValueTree& state)
+{
+    for (const auto& child : state)
+    {
+        if (! child.hasType ("PARAM")) continue;
+        if (auto* p = dynamic_cast<RangedAudioParameter*> (apvts.getParameter (child["id"].toString())))
+        {
+            const var v = child["value"];
+            const double d = (double) v;
+            if (v.isVoid() || ! std::isfinite (d)) continue;   // files can come from anywhere
+            p->setValueNotifyingHost (p->convertTo0to1 ((float) d));
+        }
+    }
+}
+
+void PotatoEQProcessor::selectAB (int slot)
+{
+    slot = jlimit (0, 1, slot);
+    if (slot == currentAB) return;
+    abStates[(size_t) currentAB] = apvts.copyState();
+    if (abStates[(size_t) slot].isValid()) loadParametersFrom (abStates[(size_t) slot]);
+    currentAB = slot;
+}
+
+void PotatoEQProcessor::copyABToOther()
+{
+    abStates[(size_t) (1 - currentAB)] = apvts.copyState();
 }
 
 void PotatoEQProcessor::applyPreset (int index)
