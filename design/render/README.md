@@ -101,3 +101,19 @@ Needs numpy, scipy and Pillow. Design canvas: https://claude.ai/artifact/82kXojq
     target line labelled in the scale; Range and True peak readouts; a target menu (−14 LUFS).
   - dB: input and output L/R bars on 0 to −60; in/out peak readouts; a ballistics menu (Peak and RMS).
   - Anything over the warning level is drawn hatched as well as brighter, so it isn't colour alone.
+
+## Step 10: header, presets and settings
+- `panel_sheet_header.py`: the meter panel with `YSHIFT=50` extra glass at the top (1454 × 870) for a header.
+- `board_menus.py` builds the boards. The header sits on the glass above the tube:
+  - the Potato EQ name
+  - the preset browser: previous / next, the preset name and category, save
+  - A/B with copy, undo and redo
+  - a cog for settings
+- Preset menu: search, categories (All, Favorites, Factory, User, then Vocals, Drums, Bass, Guitars, Keys and synths,
+  Mix bus, Mastering), the preset list with source tags and favourite stars, and Save as / Import / Export.
+- Settings sheet:
+  - Theme cards (Topography, Soft black pearl, with thumbnails)
+  - Neon: light pump on/off, pump amount, follow reduced motion
+  - Analyzer: range ±6/12/18/30, speed, tilt, note names
+  - Processing: zero latency / linear, oversampling
+  - Interface: size 100/125/150%
