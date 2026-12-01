@@ -32,6 +32,7 @@ PotatoEQEditor::PotatoEQEditor (PotatoEQProcessor& p)
         display.setSelected (-1);
     };
     dock.showPopover = [this] (std::unique_ptr<Component> c, Rectangle<int> a, bool right) { showPopover (std::move (c), a + dock.getPosition(), right); };
+    display.onBandMenu = [this] (int b, Point<float> node) { showBandPopover (b, node); };
     meter.showPopover = [this] (std::unique_ptr<Component> c, Rectangle<int> a, bool right) { showPopover (std::move (c), a + meter.getPosition(), right); };
     header.onPresets = [this] { showPresets(); };
     header.onSettings = [this] { showSettings(); };
@@ -44,6 +45,10 @@ PotatoEQEditor::PotatoEQEditor (PotatoEQProcessor& p)
         if (msg.isNotEmpty()) display.showMessage (msg);
         header.refresh();
     };
+
+    // controls don't hold on to the keyboard, so the space bar reaches the host (play/stop)
+    setWantsKeyboardFocus (false);
+    neon::passKeysToHost (*this);
 
     lightsOn = false;
     for (int b = 0; b < arc::kNumBands; ++b) if (proc.bandSettings (b).used) lightsOn = true;
@@ -135,8 +140,8 @@ void PotatoEQEditor::Glass::paint (Graphics& g)
     const auto& c = sized (g);
     g.setOpacity (1.0f);
     g.drawImageTransformed (c.off, AffineTransform::scale (1.0f / c.ps));
-    blit (g, c.rest, ed.light);
-    blit (g, c.peak, ed.light * ed.pump);
+    blit (g, c.rest, ed.light * ed.bright);
+    blit (g, c.peak, ed.light * ed.pump * ed.bright);
 }
 
 void PotatoEQEditor::Glass::paintOverChildren (Graphics& g)
@@ -191,18 +196,44 @@ void PotatoEQEditor::timerCallback()
     const auto& st = proc.apvts.state;
     const bool pumpOn = (int) st.getProperty (neon::pumpOn, 1) != 0;
     const float amount = (float) (int) st.getProperty (neon::pumpAmount, 70) / 100.0f;
+    const float br = jlimit (0.4f, 1.0f, (float) (int) st.getProperty (neon::brightness, 85) / 100.0f);
+    const bool brChanged = std::abs (br - bright) > 0.001f;
+    bright = br;
     const float pk = proc.takeOutputPeak();
     const float pkDb = Decibels::gainToDecibels (pk, -100.0f);
     const float k = jlimit (0.0f, 1.0f, (pkDb + 6.0f) / 6.0f);
     env = jmax (k, env * std::exp (-dt / 0.3f));
     pump = pumpOn ? env * amount : 0.0f;
 
-    if (std::abs (light - before) > 0.0005f) glass.repaint();
+    if (std::abs (light - before) > 0.0005f || brChanged) glass.repaint();
     else if (std::abs (pump - lastPump) > 0.01f && light > 0.001f) repaintFrame();
     if (std::abs (pump - lastPump) > 0.01f) lastPump = pump;
 }
 
 // ---------------------------------------------------------------- popovers
+void PotatoEQEditor::showBandPopover (int b, Point<float> nodeInDisplay)
+{
+    auto c = std::make_unique<BandDock> (proc, true);
+    auto* raw = c.get();
+    raw->setBand (b);
+    SafePointer<PotatoEQEditor> safe (this);
+    raw->onDelete = [safe] (int band)
+    {
+        if (safe == nullptr) return;
+        safe->dock.onDelete (band);
+        safe->popovers.close();
+    };
+    raw->onBandGone = [safe] { if (safe != nullptr) MessageManager::callAsync ([safe] { if (safe != nullptr) safe->popovers.close(); }); };
+    raw->showPopover = [safe, raw] (std::unique_ptr<Component> more, Rectangle<int> a, bool right)
+    {
+        if (safe == nullptr) return;
+        const auto anchor = a + raw->getPosition();
+        safe->showPopover (std::move (more), anchor, right);
+    };
+    const auto p = (nodeInDisplay + display.getPosition().toFloat()).roundToInt();
+    showPopover (std::move (c), Rectangle<int> (raw->getWidth(), 28).withCentre (p), false);
+}
+
 void PotatoEQEditor::showPopover (std::unique_ptr<Component> c, Rectangle<int> anchor, bool alignRight, int which)
 {
     popovers.show (std::move (c), anchor, alignRight);

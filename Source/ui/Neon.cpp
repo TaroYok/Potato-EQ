@@ -295,7 +295,7 @@ LookAndFeel::LookAndFeel()
     setColour (ResizableWindow::backgroundColourId, page);
     setColour (ComboBox::textColourId, textSoft);
     setColour (ComboBox::arrowColourId, textMid);
-    setColour (PopupMenu::backgroundColourId, Colour (0xf0181424));
+    setColour (PopupMenu::backgroundColourId, Colour (0xf0181424).withAlpha (0.0f));   // see-through window: round corners
     setColour (PopupMenu::textColourId, textSoft);
     setColour (PopupMenu::headerTextColourId, textDim);
     setColour (PopupMenu::highlightedBackgroundColourId, violet.withAlpha (0.22f));
@@ -369,12 +369,30 @@ void LookAndFeel::positionComboBoxText (ComboBox& box, Label& label)
 }
 
 void LookAndFeel::drawPopupMenuBackground (Graphics& g, int w, int h)
+{   // same smoked glass as the preset browser (the menu window is see-through, so the corners can be round)
+    auto r = Rectangle<float> ((float) w, (float) h).reduced (1.0f);
+    g.setGradientFill (ColourGradient (Colour (0xfc241e36), 0, r.getY(), Colour (0xfe0e0c16), 0, r.getBottom(), false));
+    g.fillRoundedRectangle (r, 12.0f);
+    g.setColour (violet.withAlpha (0.12f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.5f);
+    g.setColour (Colour (0xffdccdff).withAlpha (0.14f));
+    g.drawRoundedRectangle (r.reduced (1.0f), 11.0f, 1.0f);
+    g.setColour (Colours::white.withAlpha (0.16f));
+    g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 12, r.getRight() - 12);
+}
+
+void LookAndFeel::getIdealPopupMenuItemSize (const String& text, bool sep, int, int& w, int& h)
 {
-    g.fillAll (Colour (0xff100d18));
-    g.setGradientFill (ColourGradient (Colour (0xff241e36), 0, 0, Colour (0xff0e0c16), 0, (float) h, false));
-    g.fillRect (0, 0, w, h);
-    g.setColour (Colour (0xffdccdff).withAlpha (0.16f));
-    g.drawRect (0, 0, w, h, 1);
+    if (sep) { w = 50; h = 11; return; }
+    h = 30;
+    w = GlyphArrangement::getStringWidthInt (font (12.5f, true), text) + 72;
+}
+
+void LookAndFeel::drawPopupMenuSectionHeader (Graphics& g, const Rectangle<int>& area, const String& name)
+{
+    g.setColour (textFaint);
+    g.setFont (font (11.0f));
+    g.drawFittedText (name, area.reduced (14, 0).withTrimmedTop (4), Justification::centredLeft, 1);
 }
 
 void LookAndFeel::drawPopupMenuItem (Graphics& g, const Rectangle<int>& area, bool sep, bool active, bool highlighted, bool ticked, bool hasSub,
@@ -383,30 +401,37 @@ void LookAndFeel::drawPopupMenuItem (Graphics& g, const Rectangle<int>& area, bo
     if (sep)
     {
         g.setColour (Colour (0xffdccdff).withAlpha (0.10f));
-        g.fillRect (area.reduced (10, 0).withSizeKeepingCentre (area.getWidth() - 20, 1));
+        g.fillRect (area.getX() + 8, area.getCentreY(), area.getWidth() - 16, 1);
         return;
     }
-    auto r = area.reduced (4, 1).toFloat();
-    if ((highlighted || ticked) && active)
-    {
-        g.setColour (violet.withAlpha (ticked ? 0.22f : 0.14f)); g.fillRoundedRectangle (r, 7.0f);
-        if (ticked) { g.setColour (violet.withAlpha (0.45f)); g.drawRoundedRectangle (r, 7.0f, 1.0f); }
+    auto r = area.reduced (2, 1).toFloat();
+    if (ticked && active)
+    {   // the current choice: tinted row with a check, like the preset list
+        g.setColour (violet.withAlpha (0.2f)); g.fillRoundedRectangle (r, 8.0f);
+        g.setColour (violet.withAlpha (0.35f)); g.drawRoundedRectangle (r, 8.0f, 1.0f);
     }
-    auto t = r.reduced (10, 0);
+    else if (highlighted && active) { g.setColour (Colours::white.withAlpha (0.06f)); g.fillRoundedRectangle (r, 8.0f); }
+    if (ticked) drawIcon (g, Icon::check, Rectangle<float> (12, 12).withCentre ({ r.getX() + 15.0f, r.getCentreY() }), core, 1.7f);
+    auto t = r.withTrimmedLeft (30.0f).withTrimmedRight (10.0f);
     if (ic != nullptr)
     {
-        auto ir = t.removeFromLeft (26.0f).withSizeKeepingCentre (24.0f, 14.0f);
+        auto ir = t.removeFromLeft (28.0f).withSizeKeepingCentre (26.0f, 15.0f);
         ic->drawWithin (g, ir, RectanglePlacement::centred, active ? 1.0f : 0.4f);
         t.removeFromLeft (8.0f);
     }
+    if (hasSub) t.removeFromRight (14.0f);
     g.setColour (! active ? textOff : (textColour != nullptr ? *textColour : (ticked || highlighted ? Colours::white : textSoft)));
-    g.setFont (font (13.0f, ticked));
+    g.setFont (font (12.5f, ticked));
     g.drawFittedText (txt, t.toNearestInt(), Justification::centredLeft, 1);
-    if (ticked) drawIcon (g, Icon::check, Rectangle<float> (12, 12).withCentre ({ r.getRight() - 14.0f, r.getCentreY() }), core, 1.7f);
-    if (hasSub) drawChevron (g, { r.getRight() - 12.0f, r.getCentreY() }, textMid);
+    if (hasSub)
+    {   // sideways chevron
+        Path p; const float cx = r.getRight() - 12.0f, cy = r.getCentreY();
+        p.startNewSubPath (cx - 1.8f, cy - 3.5f); p.lineTo (cx + 1.8f, cy); p.lineTo (cx - 1.8f, cy + 3.5f);
+        g.setColour (textMid); g.strokePath (p, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
     if (shortcut.isNotEmpty())
     {
-        g.setColour (textFaint); g.setFont (font (11.0f));
+        g.setColour (textFaint); g.setFont (font (10.5f));
         g.drawText (shortcut, t.toNearestInt(), Justification::centredRight);
     }
 }
@@ -525,10 +550,24 @@ void Segmented::mouseDown (const MouseEvent& e)
     setSelected (i, true);
 }
 
+void passKeysToHost (Component& c)
+{
+    for (auto* ch : c.getChildren())
+    {
+        if (dynamic_cast<TextEditor*> (ch) != nullptr) continue;
+        ch->setWantsKeyboardFocus (false);
+        ch->setMouseClickGrabsKeyboardFocus (false);
+        passKeysToHost (*ch);
+    }
+}
+
 void PopoverHost::show (std::unique_ptr<Component> c, Rectangle<int> anchor, bool alignRight, bool preferAbove)
 {
     close();
     current = std::move (c);
+    current->setWantsKeyboardFocus (false);
+    current->setMouseClickGrabsKeyboardFocus (false);
+    passKeysToHost (*current);
     setVisible (true);
     toFront (true);
     addAndMakeVisible (*current);

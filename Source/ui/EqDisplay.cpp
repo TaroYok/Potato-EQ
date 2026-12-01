@@ -1094,7 +1094,7 @@ void EqDisplay::mouseDown (const MouseEvent& e)
     if (h < 0) return;
     setSelected (h);
     if (e.mods.isAltDown() || e.mods.isMiddleButtonDown()) { deleteBand (h); return; }
-    if (e.mods.isPopupMenu()) { showBandMenu (h); return; }
+    if (e.mods.isPopupMenu()) { if (onBandMenu) onBandMenu (h, nodePosition (bands[(size_t) h])); else showBandMenu (h); return; }
     dragging = h;
     hoverPeak = {};
     dragStart = e.position;

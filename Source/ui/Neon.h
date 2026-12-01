@@ -54,7 +54,7 @@ inline const juce::StringArray themeNames { "Topography", "Soft black pearl" };
 
 // ---- settings kept between sessions (theme default, interface size, favourites)
 juce::PropertiesFile& globalSettings();
-inline const juce::Identifier themeId ("uiTheme"), pumpOn ("uiPump"), pumpAmount ("uiPumpAmt"), presetName ("presetName"),
+inline const juce::Identifier themeId ("uiTheme"), pumpOn ("uiPump"), pumpAmount ("uiPumpAmt"), brightness ("uiBright"), presetName ("presetName"),
                               presetCat ("presetCat"), presetFile ("presetFile");
 inline const std::array<float, 4> scales { 0.75f, 0.85f, 1.0f, 1.25f };
 inline const juce::StringArray scaleNames { "75%", "85%", "100%", "125%" };
@@ -85,7 +85,9 @@ public:
     void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
     void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>&, bool sep, bool active, bool highlighted, bool ticked, bool hasSub,
                             const juce::String& text, const juce::String& shortcut, const juce::Drawable* icon, const Colour* textColour) override;
-    int getPopupMenuBorderSize() override { return 6; }
+    int getPopupMenuBorderSize() override { return 7; }
+    void getIdealPopupMenuItemSize (const juce::String& text, bool sep, int standardHeight, int& w, int& h) override;
+    void drawPopupMenuSectionHeader (juce::Graphics&, const juce::Rectangle<int>&, const juce::String&) override;
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float start, float end, juce::Slider&) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float min, float max, juce::Slider::SliderStyle, juce::Slider&) override;
     void drawTooltip (juce::Graphics&, const juce::String&, int w, int h) override;
@@ -136,6 +138,10 @@ private:
 };
 
 // Popovers (menus, sheets) float over the whole panel; clicking outside closes them.
+// Keyboard: controls never take focus, so keys like the space bar go on to the host (FL Studio's play/stop).
+// Text boxes still take focus while you type in them.
+void passKeysToHost (juce::Component&);
+
 class PopoverHost : public juce::Component
 {
 public:

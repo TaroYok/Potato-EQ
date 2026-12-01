@@ -23,6 +23,7 @@ public:
     EqDisplay& getDisplay() { return display; }
     BandDock& getDock() { return dock; }
     void showSettings();
+    void showBandPopover (int band, juce::Point<float> nodeInDisplay);
     void showPresets();
 
 private:
@@ -60,7 +61,7 @@ private:
     float scale = 1.0f;
 
     // lights: off with no bands, a short flicker when the first band appears; pump follows loud peaks
-    float light = 0.0f, pump = 0.0f, env = 0.0f, lastPump = -1.0f;
+    float light = 0.0f, pump = 0.0f, env = 0.0f, lastPump = -1.0f, bright = 0.85f;
     double lightTime = 0.0;
     bool lightsOn = false;
     juce::uint32 lastTick = 0;

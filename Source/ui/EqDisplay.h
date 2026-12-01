@@ -34,6 +34,7 @@ public:
     juce::Point<float> bandNodePosition (int b) const { return nodePosition (bands[(size_t) b]); }
     void showMessage (const juce::String& m) { message = m; messageUntil = juce::Time::getMillisecondCounter() + 5000; repaint(); }
     std::function<void (int)> onSelectionChanged;
+    std::function<void (int, juce::Point<float>)> onBandMenu;   // right-click on a node
     juce::Rectangle<float> plotArea() const;     // the curve area (the frequency labels sit in a strip below it)
     static constexpr int kFreqStrip = 38;
     juce::TextButton& compareButton() { return compareBtn; }

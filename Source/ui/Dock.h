@@ -33,13 +33,15 @@ public:
 class BandDock : public juce::Component, private juce::Timer
 {
 public:
-    explicit BandDock (PotatoEQProcessor&);
+    // compact = the right-click popover on a node (same controls, laid out in two rows on popover glass)
+    explicit BandDock (PotatoEQProcessor&, bool compact = false);
     ~BandDock() override;
     void setBand (int b);
     int getBand() const { return band; }
     void paint (juce::Graphics&) override;
     void resized() override;
     std::function<void (int)> onDelete;
+    std::function<void()> onBandGone;   // compact: the band was deleted elsewhere
     std::function<void (std::unique_ptr<juce::Component>, juce::Rectangle<int> anchorInDock, bool alignRight)> showPopover;
 
 private:
@@ -62,4 +64,7 @@ private:
     std::unique_ptr<APVTS::SliderAttachment> aFreq, aGain, aQ, aThr, aRange;
     std::unique_ptr<APVTS::ButtonAttachment> aDyn, aSc, aSpec;
     bool lastDynamic = false;
+    const bool compact;
+    juce::TextButton snap;
+    double snapHz = 0;
 };

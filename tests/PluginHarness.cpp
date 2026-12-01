@@ -548,6 +548,31 @@ int main (int argc, char** argv)
             pe->showSettings(); pump (30);   // toggles it closed
             pe->showPresets(); pump (60); shot ("-presets");
             pe->showPresets(); pump (30);
+            {   // right-click popover on band 3, and a dropdown menu drawn inside the editor
+                int b = 2;
+                if (! p->bandSettings (b).used) for (b = 0; b < arc::kNumBands && ! p->bandSettings (b).used; ++b) {}
+                if (b < arc::kNumBands)
+                {
+                    pe->showBandPopover (b, pe->getDisplay().bandNodePosition (b));
+                    pump (60); shot ("-bandmenu");
+                }
+                pe->showSettings(); pump (20); pe->showSettings(); pump (20);   // closes the band popover
+                // a dropdown, drawn straight from the look-and-feel (menus are separate windows)
+                auto& lf = pe->getLookAndFeel();
+                const int n = (int) arc::kSlopes.size(), bw = 7, w = 170, hh = n * 30 + 2 * bw + 20;
+                Image dd (Image::ARGB, w * 2, hh * 2, true);
+                {
+                    Graphics g (dd); g.addTransform (AffineTransform::scale (2.0f));
+                    g.fillAll (Colour (0xff151120));
+                    lf.drawPopupMenuBackground (g, w, hh);
+                    lf.drawPopupMenuSectionHeader (g, Rectangle<int> (0, bw, w, 20), "Slope");
+                    for (int i = 0; i < n; ++i)
+                        lf.drawPopupMenuItem (g, Rectangle<int> (bw, bw + 20 + i * 30, w - 2 * bw, 30), false, true, i == 4, i == 1, false,
+                                              String (arc::kSlopes[(size_t) i]) + " dB/oct", {}, nullptr, nullptr);
+                }
+                File sf = f.getSiblingFile (f.getFileNameWithoutExtension() + "-dropdown.png");
+                sf.deleteFile(); FileOutputStream so (sf); PNGImageFormat().writeImageToStream (dd, so);
+            }
         }
         // meter units: LUFS and dB, with the limiter on so the GR meter shows
         p->setParam (params::id::limiter, 1.0f);

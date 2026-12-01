@@ -416,6 +416,11 @@ public:
         amount.setRange (0.0, 1.0, 0.01);
         amount.setValue ((double) (int) st.getProperty (neon::pumpAmount, 70) / 100.0, dontSendNotification);
         amount.onValueChange = [this] { proc.apvts.state.setProperty (neon::pumpAmount, roundToInt (amount.getValue() * 100), nullptr); };
+        brightS.setSliderStyle (Slider::LinearHorizontal); brightS.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        brightS.setRange (0.4, 1.0, 0.01);
+        brightS.setValue ((double) (int) st.getProperty (neon::brightness, 85) / 100.0, dontSendNotification);
+        brightS.onValueChange = [this] { proc.apvts.state.setProperty (neon::brightness, roundToInt (brightS.getValue() * 100), nullptr); };
+        addRow ("Brightness", &brightS);
         addRow ("Light pump", &pump, "The glow follows loud peaks");
         addRow ("Pump amount", &amount);
         section ("Analyzer");
@@ -578,7 +583,7 @@ private:
     OwnedArray<neon::Segmented> segs;
     OwnedArray<neon::Switch> switches;
     neon::Switch pump;
-    Slider amount, scaleS;
+    Slider amount, scaleS, brightS;
     neon::Switch autoGain, experimental;
     std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> aScale;
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> aAutoGain, aExp;

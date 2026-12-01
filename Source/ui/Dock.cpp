@@ -66,8 +66,20 @@ void MenuButton::paintButton (Graphics& g, bool over, bool down)
 }
 
 // ---------------------------------------------------------------- dock
-BandDock::BandDock (PotatoEQProcessor& p) : proc (p)
+BandDock::BandDock (PotatoEQProcessor& p, bool isCompact) : proc (p), compact (isCompact)
 {
+    if (compact)
+    {
+        snap.setTooltip ("Move this band to the nearest musical note");
+        snap.onClick = [this]
+        {
+            if (band < 0 || snapHz <= 0) return;
+            proc.undo.beginNewTransaction();
+            proc.setParam (params::bandId (band, "freq"), (float) snapHz);
+        };
+        addAndMakeVisible (snap);
+        setSize (526, 182);
+    }
     for (auto* b : { &shape, &slope, &place }) addAndMakeVisible (*b);
     place.ic = neon::Icon::stereo;
     shape.onClick = [this] { showShapeMenu(); };
@@ -136,7 +148,11 @@ void BandDock::refreshLook()
 void BandDock::timerCallback()
 {
     const bool has = band >= 0;
-    if (has && ! proc.bandSettings (band).used) { setBand (-1); return; }
+    if (has && ! proc.bandSettings (band).used)
+    {
+        if (compact) { if (onBandGone) onBandGone(); return; }
+        setBand (-1); return;
+    }
     const auto s = has ? proc.bandSettings (band) : arc::BandSettings {};
     const bool dynOk = has && arc::typeSupportsDynamic (s.type);
     const bool dynOn = dynOk && s.dynamic;
@@ -156,11 +172,33 @@ void BandDock::timerCallback()
     if (dynOn != lastDynamic) { lastDynamic = dynOn; resized(); }
     for (auto* b : { (Component*) &shape, (Component*) &slope, (Component*) &place }) b->repaint();
     for (auto* k : { &freq, &gain, &q, &thr, &range }) k->repaint();
-    repaint (0, 0, 46, getHeight());
+    if (compact)
+    {
+        snapHz = has ? 440.0 * std::pow (2.0, std::round (12.0 * std::log2 (s.freq / 440.0)) / 12.0) : 0.0;
+        snap.setButtonText (has ? "Snap to " + theme::noteName (snapHz) : String ("Snap to note"));
+        snap.setEnabled (has);
+        repaint (0, 0, getWidth(), 80);
+    }
+    else repaint (0, 0, 46, getHeight());
 }
 
 void BandDock::paint (Graphics& g)
 {
+    if (compact)
+    {
+        neon::drawPopover (g, getLocalBounds().toFloat());
+        if (band < 0) return;
+        const auto s = proc.bandSettings (band);
+        g.setColour (neon::bandColour (band)); g.setFont (neon::font (14.0f, true));
+        g.drawText ("Band " + String (band + 1), 18, 12, 70, 24, Justification::centredLeft);
+        g.setColour (neon::textDim); g.setFont (neon::font (12.0f));
+        g.drawText (theme::freqText (s.freq) + "   " + theme::noteName (s.freq) + (s.bypass ? "   (off)" : ""), 84, 12, 240, 24, Justification::centredLeft);
+        neon::drawNode (g, { 28.0f, 62.0f }, band, band + 1, false, false, s.bypass, 1.0f);
+        g.setColour (Colour (0xffdccdff).withAlpha (0.10f));
+        g.fillRect (394, 48, 1, 28);
+        g.fillRect (12, 88, getWidth() - 24, 1);
+        return;
+    }
     neon::drawScreen (g, getLocalBounds().toFloat());
     g.setColour (Colour (0xffdccdff).withAlpha (0.10f));
     g.fillRect (270, 14, 1, getHeight() - 28);
@@ -171,6 +209,28 @@ void BandDock::paint (Graphics& g)
 
 void BandDock::resized()
 {
+    if (compact)
+    {
+        snap.setBounds (getWidth() - 132, 12, 116, 26);
+        shape.setBounds (50, 46, 50, 32);
+        slope.setBounds (106, 46, 98, 32);
+        place.setBounds (210, 46, 46, 32);
+        dyn.setBounds (272, 47, 34, 30); sc.setBounds (312, 47, 34, 30); spec.setBounds (352, 47, 34, 30);
+        power.setBounds (400, 47, 34, 30); del.setBounds (438, 47, 34, 30); more.setBounds (476, 47, 34, 30);
+        const bool five = lastDynamic;
+        thr.setVisible (five); range.setVisible (five);
+        if (five)
+        {
+            int x = 14;
+            for (auto* k : { &freq, &gain, &q, &thr, &range }) { k->knobSize = 46; k->setBounds (x, 96, 97, 80); x += 97; }
+        }
+        else
+        {
+            int x = 18;
+            for (auto* k : { &freq, &gain, &q }) { k->knobSize = 58; k->setBounds (x, 96, 160, 80); x += 162; }
+        }
+        return;
+    }
     const int y0 = (getHeight() - 32) / 2;
     shape.setBounds (52, y0, 50, 32);
     slope.setBounds (108, y0, 98, 32);
