@@ -16,6 +16,7 @@ EqDisplay::EqDisplay (PotatoEQProcessor& p) : proc (p)
     addAndMakeVisible (compareBtn);
     compareBtn.setTooltip ("Compare this track with other Potato EQs in your project and see where they collide "
                            "(both strong at the same frequencies). Red = clash. Right-click a red area to make room.");
+    compareBtn.getProperties().set ("menu", true);
     compareBtn.onClick = [this] { showCompareMenu(); };
     startTimerHz (30);
 }
@@ -342,7 +343,7 @@ void EqDisplay::showCompareMenu()
     m.addSeparator();
     m.addItem (5, "Rename this track's Potato EQ...");
     SafePointer<EqDisplay> safe (this);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&compareBtn), [safe, others, selectedNames] (int r)
+    neon::showMenu (m, compareBtn, 0, [safe, others, selectedNames] (int r)
     {
         if (safe == nullptr || r <= 0) return;
         auto& st = safe->proc.apvts.state;
@@ -361,6 +362,7 @@ void EqDisplay::showCompareMenu()
         {
             auto* w = new AlertWindow ("Rename", "Name this Potato EQ so other tracks can recognise it (e.g. Kick, Bass, Lead vocal).",
                                        MessageBoxIconType::NoIcon, safe.getComponent());
+            w->setLookAndFeel (&safe->getLookAndFeel());
             w->addTextEditor ("name", safe->proc.instanceName());
             w->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
             w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
@@ -1046,48 +1048,6 @@ void EqDisplay::deleteBand (int b)
     if (selected == b) setSelected (-1);
 }
 
-void EqDisplay::showBandMenu (int b)
-{
-    const auto s = proc.bandSettings (b);
-    PopupMenu m, types, slopes, places;
-    for (int i = 0; i < (int) arc::BandType::Count; ++i) types.addItem (100 + i, arc::bandTypeName ((arc::BandType) i), true, (int) s.type == i);
-    for (int i = 0; i < (int) arc::kSlopes.size(); ++i) slopes.addItem (200 + i, String (arc::kSlopes[(size_t) i]) + " dB/oct", arc::typeHasSlope (s.type), s.slope == arc::kSlopes[(size_t) i]);
-    for (int i = 0; i < (int) arc::Placement::Count; ++i) places.addItem (300 + i, arc::placementName ((arc::Placement) i), true, (int) s.place == i);
-    m.addSectionHeader ("Band " + String (b + 1) + "  -  " + theme::noteName (s.freq));
-    m.addSubMenu ("Shape", types);
-    m.addSubMenu ("Slope", slopes, arc::typeHasSlope (s.type));
-    m.addSubMenu ("Stereo", places);
-    m.addItem (1, "Dynamic EQ", arc::typeSupportsDynamic (s.type), s.dynamic);
-    m.addItem (5, s.isSpectral() ? "Make normal dynamic (not spectral)" : "Make spectral", arc::typeSupportsDynamic (s.type), s.isSpectral());
-    m.addItem (2, "Bypass", true, s.bypass);
-    m.addItem (4, "Snap to nearest note (" + theme::noteName (440.0 * std::pow (2.0, std::round (12.0 * std::log2 (s.freq / 440.0)) / 12.0)) + ")");
-    m.addSeparator();
-    m.addItem (3, "Delete");
-    SafePointer<EqDisplay> safe (this);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe, b, s] (int r)
-    {
-        if (safe == nullptr || r == 0) return;
-        auto& pr = safe->proc;
-        if (r >= 100 && r < 200) pr.setParam (params::bandId (b, "type"), (float) (r - 100));
-        else if (r >= 200 && r < 300) pr.setParam (params::bandId (b, "slope"), (float) (r - 200));
-        else if (r >= 300 && r < 400) pr.setParam (params::bandId (b, "place"), (float) (r - 300));
-        else if (r == 1) pr.setParam (params::bandId (b, "dyn"), s.dynamic ? 0.0f : 1.0f);
-        else if (r == 5)
-        {
-            const bool on = ! s.isSpectral();
-            pr.setParam (params::bandId (b, "spec"), on ? 1.0f : 0.0f);
-            if (on)
-            {
-                pr.setParam (params::bandId (b, "dyn"), 1.0f);
-                if (std::abs (s.rangeDb) < 0.5) pr.setParam (params::bandId (b, "range"), -6.0f);
-            }
-        }
-        else if (r == 2) pr.setParam (params::bandId (b, "bypass"), s.bypass ? 0.0f : 1.0f);
-        else if (r == 3) safe->deleteBand (b);
-        else if (r == 4) pr.setParam (params::bandId (b, "freq"), (float) (440.0 * std::pow (2.0, std::round (12.0 * std::log2 (s.freq / 440.0)) / 12.0)));
-    });
-}
-
 EqDisplay::NewBand EqDisplay::newBandAt (Point<float> pt) const
 {
     NewBand n;
@@ -1176,7 +1136,7 @@ void EqDisplay::mouseDown (const MouseEvent& e)
         m.addItem (1, "Make room: cut " + String (-sug.gainDb, 1) + " dB at " + theme::freqText (sug.freq));
         m.addItem (2, "Make room only when this track pokes out (spectral band)");
         SafePointer<EqDisplay> safe (this);
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe, ri] (int r)
+        neon::showMenu (m, *this, 0, [safe, ri] (int r)
         {
             if (safe != nullptr && r > 0) safe->makeRoom (ri, r == 2);
         });
@@ -1188,7 +1148,7 @@ void EqDisplay::mouseDown (const MouseEvent& e)
         m.addItem (1, "Copy all bands", std::any_of (bands.begin(), bands.end(), [] (const arc::BandSettings& s) { return s.used; }));
         m.addItem (2, "Paste bands", PotatoEQProcessor::canPaste (SystemClipboard::getTextFromClipboard()));
         SafePointer<EqDisplay> safe (this);
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe] (int r)
+        neon::showMenu (m, *this, 0, [safe] (int r)
         {
             if (safe == nullptr || r == 0) return;
             if (r == 1) { SystemClipboard::copyTextToClipboard (safe->proc.copyBands()); return; }
@@ -1219,7 +1179,7 @@ void EqDisplay::mouseDown (const MouseEvent& e)
     }
     setSelected (h);
     if (e.mods.isAltDown() || e.mods.isMiddleButtonDown()) { deleteBand (h); return; }
-    if (e.mods.isPopupMenu()) { if (onBandMenu) onBandMenu (h, nodePosition (bands[(size_t) h])); else showBandMenu (h); return; }
+    if (e.mods.isPopupMenu()) { if (onBandMenu) onBandMenu (h, nodePosition (bands[(size_t) h])); return; }
     beginDrag (h, e.position);
 }
 

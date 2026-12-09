@@ -65,6 +65,7 @@ void drawScreen (juce::Graphics&, juce::Rectangle<float>);   // dark window insi
 enum class ButtonLook { normal, on, open, dim };
 void drawGlassButton (juce::Graphics&, juce::Rectangle<float>, ButtonLook, Colour accent, bool over, bool down, float radius = 9.0f);
 void drawPopover (juce::Graphics&, juce::Rectangle<float>);
+void drawMenuRow (juce::Graphics&, juce::Rectangle<float>, bool selected, bool hover);   // row background in the preset list and every menu
 void drawChevron (juce::Graphics&, juce::Point<float> centre, Colour);
 void drawNode (juce::Graphics&, juce::Point<float> c, int band, int number, bool selected, bool hover, bool bypassed, float scale = 1.0f);
 void drawKnobFace (juce::Graphics&, juce::Rectangle<float> box, float pos, bool fromCentre, Colour accent, bool enabled);
@@ -82,10 +83,15 @@ public:
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool over, bool down) override;
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int, int, int, int, juce::ComboBox&) override;
     void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
-    void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
+    void drawPopupMenuBackground (juce::Graphics& g, int w, int h) override { drawPopover (g, { (float) w, (float) h }); }
     void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>&, bool sep, bool active, bool highlighted, bool ticked, bool hasSub,
                             const juce::String& text, const juce::String& shortcut, const juce::Drawable* icon, const Colour* textColour) override;
-    int getPopupMenuBorderSize() override { return 7; }
+    int getPopupMenuBorderSize() override { return 10; }
+    void getIdealPopupMenuSectionHeaderSizeWithOptions (const juce::String&, int, int& w, int& h, const juce::PopupMenu::Options&) override;
+    juce::Component* getParentComponentForMenuOptions (const juce::PopupMenu::Options&) override;
+    juce::PopupMenu::Options getOptionsForComboBoxPopupMenu (juce::ComboBox&, juce::Label&) override;
+    juce::Component* menuLayer = nullptr;   // menus open inside this, so they scale with the plugin like the preset panel
+    bool tickColumn = true;                 // the open menu marks a current choice (action menus don't, so they need no room for it)
     void getIdealPopupMenuItemSize (const juce::String& text, bool sep, int standardHeight, int& w, int& h) override;
     void drawPopupMenuSectionHeader (juce::Graphics&, const juce::Rectangle<int>&, const juce::String&) override;
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float start, float end, juce::Slider&) override;
@@ -95,12 +101,17 @@ public:
     void fillTextEditorBackground (juce::Graphics&, int w, int h, juce::TextEditor&) override;
     void drawTextEditorOutline (juce::Graphics&, int w, int h, juce::TextEditor&) override;
     void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int x, int y, int w, int h, bool vertical, int thumbStart, int thumbSize, bool over, bool down) override;
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return font (12.5f); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return font (12.5f, true); }
     juce::Font getTextButtonFont (juce::TextButton&, int) override { return font (12.0f, true); }
     juce::Font getLabelFont (juce::Label&) override { return font (12.5f); }
     juce::Font getPopupMenuFont() override { return font (13.0f); }
     juce::Font getAlertWindowMessageFont() override { return font (14.0f); }
 };
+
+// Every menu goes through here: a PopupMenu shown on its own would get JUCE's plain grey look.
+// target: the button it drops from (stays lit while open), or any other component to open at the mouse.
+void showMenu (juce::PopupMenu&, juce::Component& target, int minWidth, std::function<void (int)> onResult);
+inline bool isMenuOpen (const juce::Component& c) { return c.getProperties()["menuOpen"]; }
 
 // Glass button with an icon (optionally a toggle that lights up in its accent colour).
 class IconButton : public juce::Button

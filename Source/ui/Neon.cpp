@@ -98,11 +98,6 @@ void drawGlassButton (Graphics& g, Rectangle<float> r, ButtonLook look, Colour a
 void drawPopover (Graphics& g, Rectangle<float> r)
 {
     r = r.reduced (1.0f);
-    for (int i = 6; i >= 1; --i)   // soft shadow
-    {
-        g.setColour (Colours::black.withAlpha (0.07f));
-        g.fillRoundedRectangle (r.translated (0, (float) i * 1.6f).expanded ((float) i), 16.0f + (float) i);
-    }
     g.setGradientFill (ColourGradient (Colour (0xfc241e36), 0, r.getY(), Colour (0xfe0e0c16), 0, r.getBottom(), false));
     g.fillRoundedRectangle (r, 16.0f);
     g.setColour (violet.withAlpha (0.10f));
@@ -111,6 +106,41 @@ void drawPopover (Graphics& g, Rectangle<float> r)
     g.drawRoundedRectangle (r, 16.0f, 1.0f);
     g.setColour (Colours::white.withAlpha (0.16f));
     g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 14, r.getRight() - 14);
+}
+
+void drawMenuRow (Graphics& g, Rectangle<float> r, bool selected, bool hover)
+{
+    if (selected)
+    {
+        g.setColour (violet.withAlpha (0.2f)); g.fillRoundedRectangle (r, 8);
+        g.setColour (violet.withAlpha (0.35f)); g.drawRoundedRectangle (r, 8, 1);
+    }
+    else if (hover) { g.setColour (Colours::white.withAlpha (0.05f)); g.fillRoundedRectangle (r, 8); }
+}
+
+void showMenu (PopupMenu& m, Component& target, int minWidth, std::function<void (int)> onResult)
+{
+    auto& lf = target.getLookAndFeel();
+    m.setLookAndFeel (&lf);
+    if (auto* n = dynamic_cast<LookAndFeel*> (&lf))
+    {
+        n->tickColumn = false;
+        for (PopupMenu::MenuItemIterator it (m, true); it.next();) n->tickColumn = n->tickColumn || it.getItem().isTicked;
+    }
+    auto o = PopupMenu::Options().withTargetComponent (&target).withMinimumWidth (minWidth).withMaximumNumColumns (1);
+    const bool fromButton = dynamic_cast<Button*> (&target) != nullptr;
+    if (fromButton)
+    {
+        o = o.withTargetScreenArea (target.localAreaToGlobal (target.getLocalBounds().expanded (0, 6)));   // same gap as the preset panel
+        target.getProperties().set ("menuOpen", true); target.repaint();
+    }
+    else o = o.withMousePosition();
+    m.showMenuAsync (o, [safe = Component::SafePointer<Component> (&target), fromButton, onResult = std::move (onResult)] (int r)
+    {
+        if (safe == nullptr) return;
+        if (fromButton) { safe->getProperties().remove ("menuOpen"); safe->repaint(); }
+        onResult (r);
+    });
 }
 
 void drawChevron (Graphics& g, Point<float> c, Colour col)
@@ -333,14 +363,17 @@ LookAndFeel::LookAndFeel()
 void LookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour&, bool over, bool down)
 {
     const bool on = b.getToggleState();
-    drawGlassButton (g, b.getLocalBounds().toFloat(), on ? ButtonLook::on : (b.isEnabled() ? ButtonLook::normal : ButtonLook::dim), violet, over, down);
+    drawGlassButton (g, b.getLocalBounds().toFloat(), on ? ButtonLook::on : isMenuOpen (b) ? ButtonLook::open : (b.isEnabled() ? ButtonLook::normal : ButtonLook::dim), violet, over, down);
 }
 
 void LookAndFeel::drawButtonText (Graphics& g, TextButton& b, bool, bool)
 {
     g.setFont (font (12.0f, true));
     g.setColour (! b.isEnabled() ? textOff : (b.getToggleState() ? Colours::white : textSoft));
-    g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (6, 0), Justification::centred, 1);
+    const bool menu = b.getProperties()["menu"];   // drops a menu: text on the left and a chevron, like the preset button
+    g.drawFittedText (b.getButtonText(), menu ? b.getLocalBounds().withTrimmedLeft (12).withTrimmedRight (26) : b.getLocalBounds().reduced (6, 0),
+                      menu ? Justification::centredLeft : Justification::centred, 1);
+    if (menu) drawChevron (g, { (float) b.getWidth() - 14.0f, (float) b.getHeight() * 0.5f }, b.isEnabled() ? textMid : textOff);
 }
 
 void LookAndFeel::drawToggleButton (Graphics& g, ToggleButton& b, bool, bool)
@@ -362,42 +395,49 @@ void LookAndFeel::drawToggleButton (Graphics& g, ToggleButton& b, bool, bool)
 
 void LookAndFeel::drawComboBox (Graphics& g, int w, int h, bool down, int, int, int, int, ComboBox& box)
 {
-    drawGlassButton (g, Rectangle<float> ((float) w, (float) h), box.isEnabled() ? (down ? ButtonLook::open : ButtonLook::normal) : ButtonLook::dim, violet,
+    drawGlassButton (g, Rectangle<float> ((float) w, (float) h), box.isEnabled() ? (down || box.isPopupActive() ? ButtonLook::open : ButtonLook::normal) : ButtonLook::dim, violet,
                      box.isMouseOver (true), false);
-    drawChevron (g, { (float) w - 12.0f, (float) h * 0.5f }, box.isEnabled() ? textMid : textOff);
+    drawChevron (g, { (float) w - 14.0f, (float) h * 0.5f }, box.isEnabled() ? textMid : textOff);
 }
 
 void LookAndFeel::positionComboBoxText (ComboBox& box, Label& label)
 {
-    label.setBounds (6, 1, box.getWidth() - 26, box.getHeight() - 2);
-    label.setFont (font (12.5f));
-}
-
-void LookAndFeel::drawPopupMenuBackground (Graphics& g, int w, int h)
-{   // same smoked glass as the preset browser (the menu window is see-through, so the corners can be round)
-    auto r = Rectangle<float> ((float) w, (float) h).reduced (1.0f);
-    g.setGradientFill (ColourGradient (Colour (0xfc241e36), 0, r.getY(), Colour (0xfe0e0c16), 0, r.getBottom(), false));
-    g.fillRoundedRectangle (r, 12.0f);
-    g.setColour (violet.withAlpha (0.12f));
-    g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.5f);
-    g.setColour (Colour (0xffdccdff).withAlpha (0.14f));
-    g.drawRoundedRectangle (r.reduced (1.0f), 11.0f, 1.0f);
-    g.setColour (Colours::white.withAlpha (0.16f));
-    g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 12, r.getRight() - 12);
+    label.setBounds (7, 1, box.getWidth() - 30, box.getHeight() - 2);   // + the label's own 5 px: text starts where the preset button's does
+    label.setFont (getComboBoxFont (box));
 }
 
 void LookAndFeel::getIdealPopupMenuItemSize (const String& text, bool sep, int, int& w, int& h)
 {
     if (sep) { w = 50; h = 11; return; }
     h = 30;
-    w = GlyphArrangement::getStringWidthInt (font (12.5f, true), text) + 72;
+    w = GlyphArrangement::getStringWidthInt (font (12.5f, true), text) + (tickColumn ? 92 : 72);
+}
+
+void LookAndFeel::getIdealPopupMenuSectionHeaderSizeWithOptions (const String& text, int, int& w, int& h, const PopupMenu::Options&)
+{
+    w = GlyphArrangement::getStringWidthInt (font (11.0f), text) + 44;
+    h = 24;
+}
+
+Component* LookAndFeel::getParentComponentForMenuOptions (const PopupMenu::Options& o)
+{   // a dialog is its own window: menus opened from one must not land in the plugin behind it
+    auto* t = o.getTargetComponent();
+    return menuLayer != nullptr && t != nullptr && t->getTopLevelComponent() == menuLayer->getTopLevelComponent() ? menuLayer : o.getParentComponent();
+}
+
+PopupMenu::Options LookAndFeel::getOptionsForComboBoxPopupMenu (ComboBox& box, Label&)
+{
+    tickColumn = true;
+    // no withItemThatMustBeVisible: that would open the menu on top of the box instead of below it
+    return PopupMenu::Options().withTargetComponent (&box).withTargetScreenArea (box.localAreaToGlobal (box.getLocalBounds().expanded (0, 6)))
+                               .withInitiallySelectedItem (box.getSelectedId()).withMinimumWidth (box.getWidth()).withMaximumNumColumns (1);
 }
 
 void LookAndFeel::drawPopupMenuSectionHeader (Graphics& g, const Rectangle<int>& area, const String& name)
 {
     g.setColour (textFaint);
     g.setFont (font (11.0f));
-    g.drawFittedText (name, area.reduced (14, 0).withTrimmedTop (4), Justification::centredLeft, 1);
+    g.drawFittedText (name, area.reduced (20, 0), Justification::centredLeft, 1);
 }
 
 void LookAndFeel::drawPopupMenuItem (Graphics& g, const Rectangle<int>& area, bool sep, bool active, bool highlighted, bool ticked, bool hasSub,
@@ -406,18 +446,13 @@ void LookAndFeel::drawPopupMenuItem (Graphics& g, const Rectangle<int>& area, bo
     if (sep)
     {
         g.setColour (Colour (0xffdccdff).withAlpha (0.10f));
-        g.fillRect (area.getX() + 8, area.getCentreY(), area.getWidth() - 16, 1);
+        g.fillRect (area.getX() + 18, area.getCentreY(), area.getWidth() - 36, 1);
         return;
     }
-    auto r = area.reduced (2, 1).toFloat();
-    if (ticked && active)
-    {   // the current choice: tinted row with a check, like the preset list
-        g.setColour (violet.withAlpha (0.2f)); g.fillRoundedRectangle (r, 8.0f);
-        g.setColour (violet.withAlpha (0.35f)); g.drawRoundedRectangle (r, 8.0f, 1.0f);
-    }
-    else if (highlighted && active) { g.setColour (Colours::white.withAlpha (0.06f)); g.fillRoundedRectangle (r, 8.0f); }
-    if (ticked) drawIcon (g, Icon::check, Rectangle<float> (12, 12).withCentre ({ r.getX() + 15.0f, r.getCentreY() }), core, 1.7f);
-    auto t = r.withTrimmedLeft (30.0f).withTrimmedRight (10.0f);
+    auto r = area.reduced (10, 1).toFloat();   // JUCE only leaves the border above and below
+    drawMenuRow (g, r, ticked && active, highlighted && active);
+    if (ticked) drawIcon (g, Icon::check, Rectangle<float> (12, 12).withCentre ({ r.getX() + 16.0f, r.getCentreY() }), core, 1.7f);
+    auto t = r.withTrimmedLeft (tickColumn ? 30.0f : 10.0f).withTrimmedRight (10.0f);
     if (ic != nullptr)
     {
         auto ir = t.removeFromLeft (28.0f).withSizeKeepingCentre (26.0f, 15.0f);
@@ -509,7 +544,7 @@ void LookAndFeel::drawScrollbar (Graphics& g, ScrollBar&, int x, int y, int w, i
 void IconButton::paintButton (Graphics& g, bool over, bool down)
 {
     const bool on = getToggleState();
-    const auto look = ! isEnabled() ? ButtonLook::dim : (on ? ButtonLook::on : (openLook ? ButtonLook::open : ButtonLook::normal));
+    const auto look = ! isEnabled() ? ButtonLook::dim : (on ? ButtonLook::on : (openLook || isMenuOpen (*this) ? ButtonLook::open : ButtonLook::normal));
     drawGlassButton (g, getLocalBounds().toFloat(), look, accent, over, down);
     auto r = getLocalBounds().toFloat();
     if (chevron) r.removeFromRight (12.0f);

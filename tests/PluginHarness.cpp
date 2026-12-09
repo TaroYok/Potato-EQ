@@ -675,21 +675,68 @@ int main (int argc, char** argv)
                     p->setParam (params::id::phaseMode, 0.0f);
                     p->setParam (params::bandId (b, "dyn"), was.dynamic ? 1.0f : 0.0f);
                 }
-                // a dropdown, drawn straight from the look-and-feel (menus are separate windows)
-                auto& lf = pe->getLookAndFeel();
-                const int n = (int) arc::kSlopes.size(), bw = 7, w = 170, hh = n * 30 + 2 * bw + 20;
-                Image dd (Image::ARGB, w * 2, hh * 2, true);
-                {
-                    Graphics g (dd); g.addTransform (AffineTransform::scale (2.0f));
-                    g.fillAll (Colour (0xff151120));
-                    lf.drawPopupMenuBackground (g, w, hh);
-                    lf.drawPopupMenuSectionHeader (g, Rectangle<int> (0, bw, w, 20), "Slope");
-                    for (int i = 0; i < n; ++i)
-                        lf.drawPopupMenuItem (g, Rectangle<int> (bw, bw + 20 + i * 30, w - 2 * bw, 30), false, true, i == 4, i == 1, false,
-                                              String (arc::kSlopes[(size_t) i]) + " dB/oct", {}, nullptr, nullptr);
+                {   // every menu really opened: it must sit inside the editor (so it scales) and wear our look, not JUCE's grey default
+                    std::function<Component* (Component&)> findMenu = [&] (Component& c) -> Component*
+                    {
+                        for (auto* ch : c.getChildren()) { if (ch->getName() == "menu") return ch; if (auto* m = findMenu (*ch)) return m; }
+                        return nullptr;
+                    };
+                    std::function<void (Component&, std::vector<Component*>&)> collect = [&] (Component& c, std::vector<Component*>& out)
+                    {
+                        for (auto* ch : c.getChildren()) { if (ch->isShowing() || ch->isVisible()) { if (dynamic_cast<ComboBox*> (ch) || dynamic_cast<Button*> (ch)) out.push_back (ch); collect (*ch, out); } }
+                    };
+                    auto tryMenu = [&] (const String& name, std::function<void()> open)
+                    {
+                        open();   // no pump: JUCE closes menus by itself when the process isn't in front, and this one never is
+                        auto* m = findMenu (*pe);
+                        check (m != nullptr && &m->getLookAndFeel() == &pe->getLookAndFeel() && pe->getLocalBounds().contains (pe->getLocalArea (m, m->getLocalBounds())),
+                               "menu in our style, inside the plugin: " + name, m != nullptr, 1);
+                        shot ("-menu-" + name);
+                        PopupMenu::dismissAllActiveMenus(); pump (80);
+                        check (findMenu (*pe) == nullptr, "and it closes", 0, 0);
+                    };
+                    auto openCombos = [&] (const String& name)
+                    {
+                        std::vector<Component*> all; collect (*pe, all); int n = 0;
+                        for (auto* c : all) if (auto* cb = dynamic_cast<ComboBox*> (c)) { cb->setEnabled (true); tryMenu (name + String (++n), [cb] { cb->showPopup(); }); }
+                        check (n > 0, "dropdowns found in " + name, n, 1);
+                    };
+                    if (b < arc::kNumBands)
+                    {
+                        pe->getDisplay().setSelected (b);
+                        p->setParam (params::bandId (b, "type"), (float) arc::BandType::LowShelf); pump (150);
+                        std::vector<Component*> all; collect (pe->getDock(), all); int n = 0;
+                        for (auto* c : all) if (auto* mb = dynamic_cast<MenuButton*> (c)) tryMenu ("dock" + String (++n), [mb] { mb->onClick(); });
+                        check (n == 3, "shape, slope and stereo menus", n, 3);
+                        pe->setUiScaleIndex (0); pump (60);
+                        tryMenu ("dock-75pc", [&] { for (auto* c : all) if (auto* mb = dynamic_cast<MenuButton*> (c)) { mb->onClick(); break; } });
+                        pe->setUiScaleIndex (2); pump (60);
+                        for (auto* c : all) if (auto* ib = dynamic_cast<neon::IconButton*> (c); ib != nullptr && ib->ic == neon::Icon::more) { p->setParam (params::bandId (b, "dyn"), 1.0f); ib->onClick(); break; }
+                        pump (60); openCombos ("dynamics");
+                        p->setParam (params::bandId (b, "dyn"), 0.0f);
+                        pe->showSettings(); pump (20); pe->showSettings(); pump (20);
+                        pe->showBandPopover (b, pe->getDisplay().bandNodePosition (b)); pump (60);
+                        all.clear(); collect (*pe, all);
+                        tryMenu ("node-more", [&] { for (auto* c : all) if (auto* ib = dynamic_cast<neon::IconButton*> (c); ib != nullptr && ib->ic == neon::Icon::more && ! pe->getDock().isParentOf (ib)) ib->onClick(); });
+                        pe->showSettings(); pump (20); pe->showSettings(); pump (20);
+                    }
+                    tryMenu ("compare", [&] { pe->getDisplay().compareButton().onClick(); });
+                    std::vector<Component*> all; collect (*pe, all);
+                    for (auto* what : { "Target", "Auto EQ" })
+                        for (auto* c : all)
+                            if (auto* tb = dynamic_cast<TextButton*> (c); tb != nullptr && tb->getButtonText().startsWith (what))
+                            {
+                                tb->onClick(); pump (60); openCombos (String (what).removeCharacters (" ").toLowerCase());
+                                pe->showSettings(); pump (20); pe->showSettings(); pump (20);
+                                break;
+                            }
                 }
-                File sf = f.getSiblingFile (f.getFileNameWithoutExtension() + "-dropdown.png");
-                sf.deleteFile(); FileOutputStream so (sf); PNGImageFormat().writeImageToStream (dd, so);
+                {   // closing the plugin window while a menu is open
+                    std::unique_ptr<AudioProcessorEditor> e2 (p->createEditor());
+                    dynamic_cast<PotatoEQEditor*> (e2.get())->getDisplay().compareButton().onClick();
+                    e2.reset(); pump (200);
+                    check (true, "closing the window with a menu open is safe", 1, 1);
+                }
             }
         }
         // meter units: LUFS and dB, with the limiter on so the GR meter shows

@@ -74,7 +74,6 @@ private:
     int hitNode (juce::Point<float>) const;
     int addBand (arc::BandType, double freq, double gainDb, double q);
     void deleteBand (int b);
-    void showBandMenu (int b);
     void setParamPlain (int band, const char* what, float v);
 
     PotatoEQProcessor& proc;

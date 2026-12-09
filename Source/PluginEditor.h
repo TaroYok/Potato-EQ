@@ -58,6 +58,7 @@ private:
     BandDock dock;
     MeterColumn meter;
     neon::PopoverHost popovers;
+    juce::Component menuLayer;   // menus open in here, above everything
     float scale = 1.0f;
 
     // lights: off with no bands, a short flicker when the first band appears; pump follows loud peaks

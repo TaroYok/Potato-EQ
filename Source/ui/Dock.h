@@ -42,7 +42,6 @@ public:
     std::optional<neon::Icon> ic;
     juce::String text;
     juce::Colour accent = neon::violet;
-    bool open = false;
 };
 
 // FabFilter-style on/off dot with a label (used in the node popover).

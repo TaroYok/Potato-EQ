@@ -42,7 +42,7 @@ void DockKnob::paint (Graphics& g)
 void MenuButton::paintButton (Graphics& g, bool over, bool down)
 {
     using namespace neon;
-    drawGlassButton (g, getLocalBounds().toFloat(), ! isEnabled() ? ButtonLook::dim : (open ? ButtonLook::open : ButtonLook::normal), accent, over, down);
+    drawGlassButton (g, getLocalBounds().toFloat(), ! isEnabled() ? ButtonLook::dim : (isMenuOpen (*this) ? ButtonLook::open : ButtonLook::normal), accent, over, down);
     auto r = getLocalBounds().toFloat().withTrimmedRight (14.0f).withTrimmedLeft (6.0f);
     const auto col = isEnabled() ? accent : textOff;
     if (! glyph.isEmpty())
@@ -305,14 +305,11 @@ void BandDock::showShapeMenu()
         const auto t = (arc::BandType) i;
         m.addItem (i + 1, arc::bandTypeName (t), true, t == cur, glyphDrawable (t, t == cur ? c : neon::textMid));
     }
-    shape.open = true; shape.repaint();
     SafePointer<BandDock> safe (this);
     const int b = band;
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&shape).withMinimumWidth (190), [safe, b] (int r)
+    neon::showMenu (m, shape, 190, [safe, b] (int r)
     {
-        if (safe == nullptr) return;
-        safe->shape.open = false; safe->shape.repaint();
-        if (r <= 0 || b != safe->band) return;
+        if (safe == nullptr || r <= 0 || b != safe->band) return;
         safe->proc.undo.beginNewTransaction();
         safe->proc.setParam (params::bandId (b, "type"), (float) (r - 1));
     });
@@ -325,14 +322,11 @@ void BandDock::showSlopeMenu()
     const int cur = proc.bandSettings (band).slope;
     for (int i = 0; i < (int) arc::kSlopes.size(); ++i)
         m.addItem (i + 1, String (arc::kSlopes[(size_t) i]) + " dB/oct", true, arc::kSlopes[(size_t) i] == cur);
-    slope.open = true; slope.repaint();
     SafePointer<BandDock> safe (this);
     const int b = band;
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&slope).withMinimumWidth (150), [safe, b] (int r)
+    neon::showMenu (m, slope, 150, [safe, b] (int r)
     {
-        if (safe == nullptr) return;
-        safe->slope.open = false; safe->slope.repaint();
-        if (r <= 0 || b != safe->band) return;
+        if (safe == nullptr || r <= 0 || b != safe->band) return;
         safe->proc.undo.beginNewTransaction();
         safe->proc.setParam (params::bandId (b, "slope"), (float) (r - 1));
     });
@@ -344,14 +338,11 @@ void BandDock::showPlaceMenu()
     PopupMenu m;
     const int cur = (int) proc.bandSettings (band).place;
     for (int i = 0; i < (int) arc::Placement::Count; ++i) m.addItem (i + 1, arc::placementName ((arc::Placement) i), true, i == cur);
-    place.open = true; place.repaint();
     SafePointer<BandDock> safe (this);
     const int b = band;
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&place).withMinimumWidth (140), [safe, b] (int r)
+    neon::showMenu (m, place, 140, [safe, b] (int r)
     {
-        if (safe == nullptr) return;
-        safe->place.open = false; safe->place.repaint();
-        if (r <= 0 || b != safe->band) return;
+        if (safe == nullptr || r <= 0 || b != safe->band) return;
         safe->proc.undo.beginNewTransaction();
         safe->proc.setParam (params::bandId (b, "place"), (float) (r - 1));
     });
@@ -454,7 +445,7 @@ void BandDock::showCompactMore()
     m.addItem (5, "Paste bands", PotatoEQProcessor::canPaste (SystemClipboard::getTextFromClipboard()));
     SafePointer<BandDock> safe (this);
     const int b = band;
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&more).withMinimumWidth (170), [safe, b] (int r)
+    neon::showMenu (m, more, 170, [safe, b] (int r)
     {
         if (safe == nullptr || r <= 0 || b != safe->band) return;
         if (r == 1) { safe->proc.undo.beginNewTransaction(); safe->proc.setParam (params::bandId (b, "freq"), (float) safe->snapHz); }

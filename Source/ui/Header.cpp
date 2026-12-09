@@ -251,13 +251,8 @@ public:
             const auto& e = presets.entries()[(size_t) shown[(size_t) r]];
             auto row = Rectangle<float> (0, (float) (r * rowH), (float) getWidth(), (float) rowH).reduced (0, 1);
             const bool sel = shown[(size_t) r] == cur;
-            if (sel)
-            {
-                g.setColour (neon::violet.withAlpha (0.2f)); g.fillRoundedRectangle (row, 8);
-                g.setColour (neon::violet.withAlpha (0.35f)); g.drawRoundedRectangle (row, 8, 1);
-                neon::drawIcon (g, neon::Icon::check, Rectangle<float> (12, 12).withCentre ({ 16, row.getCentreY() }), neon::core, 1.7f);
-            }
-            else if (r == hover) { g.setColour (Colours::white.withAlpha (0.05f)); g.fillRoundedRectangle (row, 8); }
+            neon::drawMenuRow (g, row, sel, r == hover);
+            if (sel) neon::drawIcon (g, neon::Icon::check, Rectangle<float> (12, 12).withCentre ({ 16, row.getCentreY() }), neon::core, 1.7f);
             g.setColour (sel ? Colours::white : neon::textSoft); g.setFont (neon::font (12.5f, sel));
             g.drawText (e.name, row.withTrimmedLeft (30).withTrimmedRight (110), Justification::centredLeft, true);
             g.setColour (neon::textFaint); g.setFont (neon::font (10.5f));
@@ -362,11 +357,7 @@ void PresetBrowser::paint (Graphics& g)
     {
         if (cats[i] == "-") { g.setColour (Colour (0xffdccdff).withAlpha (0.10f)); g.fillRect (ca.getX() + 8, y + 5, ca.getWidth() - 16, 1); y += 12; continue; }
         auto r = Rectangle<float> ((float) ca.getX(), (float) y, (float) ca.getWidth(), 27.0f);
-        if (i == cat)
-        {
-            g.setColour (neon::violet.withAlpha (0.2f)); g.fillRoundedRectangle (r, 8);
-            g.setColour (neon::violet.withAlpha (0.35f)); g.drawRoundedRectangle (r, 8, 1);
-        }
+        neon::drawMenuRow (g, r, i == cat, false);
         g.setColour (i == cat ? Colours::white : neon::textMid); g.setFont (neon::font (12.5f, i == cat));
         g.drawText (cats[i], r.withTrimmedLeft (10), Justification::centredLeft);
         y += 27;

@@ -21,6 +21,10 @@ PotatoEQEditor::PotatoEQEditor (PotatoEQProcessor& p)
     glass.addAndMakeVisible (dock);
     glass.addAndMakeVisible (meter);
     addChildComponent (popovers);   // above the glass, so its reflections don't paint over menus
+    menuLayer.setInterceptsMouseClicks (false, true);
+    menuLayer.setAlwaysOnTop (true);
+    addAndMakeVisible (menuLayer);
+    lnf.menuLayer = &menuLayer;
     glass.addMouseListener (this, true);
     popovers.addMouseListener (this, true);
 
@@ -67,6 +71,7 @@ PotatoEQEditor::PotatoEQEditor (PotatoEQProcessor& p)
 PotatoEQEditor::~PotatoEQEditor()
 {
     stopTimer();
+    lnf.menuLayer = nullptr;
     glass.removeMouseListener (this);
     popovers.removeMouseListener (this);
     setLookAndFeel (nullptr);
@@ -103,6 +108,8 @@ void PotatoEQEditor::resized()
     meter.setBounds (L::meter);
     popovers.setBounds (0, 0, L::width, L::height);
     popovers.setTransform (AffineTransform::scale (scale));
+    menuLayer.setBounds (0, 0, L::width, L::height);
+    menuLayer.setTransform (AffineTransform::scale (scale));
 }
 
 void PotatoEQEditor::paint (Graphics& g) { g.fillAll (neon::page); }
