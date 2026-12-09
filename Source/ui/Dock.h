@@ -14,6 +14,22 @@ public:
     juce::String caption;
     bool showValue = true;
     int knobSize = 62;
+    juce::String offText { juce::CharPointer_UTF8 ("\xe2\x80\x93") };   // shown instead of the value while disabled
+};
+
+// Hold to hear only this band; drag sideways while holding to sweep its frequency.
+class SoloButton : public neon::IconButton
+{
+public:
+    SoloButton() : neon::IconButton ("Solo: hold to hear only what this band works on (for cuts: what it removes). Drag sideways to sweep the frequency.", neon::Icon::solo) {}
+    void mouseDown (const juce::MouseEvent& e) override { neon::IconButton::mouseDown (e); if (isEnabled() && e.mods.isLeftButtonDown()) hold (true); }
+    void mouseDrag (const juce::MouseEvent& e) override { if (held && onSweep) onSweep ((float) e.getDistanceFromDragStartX() * (e.mods.isShiftDown() ? 0.15f : 1.0f)); }
+    void mouseUp (const juce::MouseEvent& e) override { hold (false); neon::IconButton::mouseUp (e); }
+    void hold (bool on) { if (on == held) return; held = on; setToggleState (on, juce::dontSendNotification); if (onHold) onHold (on); }
+    std::function<void (bool)> onHold;
+    std::function<void (float)> onSweep;   // pixels from where the drag started
+private:
+    bool held = false;
 };
 
 // Glass menu button: shows a filter-shape glyph, an icon or text, with a small chevron.
@@ -66,12 +82,14 @@ private:
     int band = -1;
     MenuButton shape { "Filter shape" }, slope { "Slope" }, place { "Stereo placement" };
     DockKnob freq { "Frequency" }, gain { "Gain" }, q { "Q" }, thr { "Threshold" }, range { "Range" };
+    SoloButton solo;
+    double soloStartFreq = 0;
     neon::IconButton dyn { "Dynamic EQ: moves only when this band gets louder than the threshold", neon::Icon::dynamic },
                      sc { "Sidechain: dynamics listen to the sidechain input", neon::Icon::sidechain },
                      spec { "Spectral: only the frequencies that poke out are reduced", neon::Icon::spectral },
                      power { "Band on", neon::Icon::power },
                      del { "Delete band", neon::Icon::trash },
-                     more { "More: spectral and dynamics settings", neon::Icon::more };
+                     more { "More: auto threshold, attack, release and spectral settings", neon::Icon::more };
     std::unique_ptr<APVTS::SliderAttachment> aFreq, aGain, aQ, aThr, aRange;
     std::unique_ptr<APVTS::ButtonAttachment> aDyn, aSc, aSpec;
     bool lastDynamic = false;

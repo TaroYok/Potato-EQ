@@ -115,6 +115,11 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (v, 0) + " ms"; })));
         group->addChild (std::make_unique<AudioParameterFloat> (pid (bandId (b, "specDens")), n + "Density", NormalisableRange<float> (0.f, 100.f, 0.1f), 50.f,
             AudioParameterFloatAttributes().withLabel ("%").withStringFromValueFunction ([] (float v, int) { return String (v, 0) + " %"; })));
+        // added later (version hint 2). The defaults are how dynamic bands worked before, so old projects sound the same.
+        auto msAttr = AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (v, v < 10 ? 1 : 0) + " ms"; });
+        group->addChild (std::make_unique<AudioParameterBool> (ParameterID { bandId (b, "dynAuto"), 2 }, n + "Dynamic Auto", false));
+        group->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "dynAtk"), 2 }, n + "Dynamic Attack", logRange (0.5f, 500.f), 3.f, msAttr));
+        group->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "dynRel"), 2 }, n + "Dynamic Release", logRange (10.f, 2000.f), 120.f, msAttr));
         l.add (std::move (group));
     }
     return l;
@@ -128,6 +133,7 @@ struct BandParams
     std::atomic<float>* dyn {}; std::atomic<float>* thr {}; std::atomic<float>* range {}; std::atomic<float>* sc {};
     std::atomic<float>* spec {}; std::atomic<float>* specAuto {}; std::atomic<float>* specTilt {};
     std::atomic<float>* specAtk {}; std::atomic<float>* specRel {}; std::atomic<float>* specDens {};
+    std::atomic<float>* dynAuto {}; std::atomic<float>* dynAtk {}; std::atomic<float>* dynRel {};
 
     void attach (juce::AudioProcessorValueTreeState& s, int b)
     {
@@ -140,6 +146,8 @@ struct BandParams
         spec = s.getRawParameterValue (bandId (b, "spec")); specAuto = s.getRawParameterValue (bandId (b, "specAuto"));
         specTilt = s.getRawParameterValue (bandId (b, "specTilt")); specAtk = s.getRawParameterValue (bandId (b, "specAtk"));
         specRel = s.getRawParameterValue (bandId (b, "specRel")); specDens = s.getRawParameterValue (bandId (b, "specDens"));
+        dynAuto = s.getRawParameterValue (bandId (b, "dynAuto"));
+        dynAtk = s.getRawParameterValue (bandId (b, "dynAtk")); dynRel = s.getRawParameterValue (bandId (b, "dynRel"));
     }
 
     arc::BandSettings read() const
@@ -153,6 +161,7 @@ struct BandParams
         b.dynamic = dyn->load() > 0.5f; b.thresholdDb = thr->load(); b.rangeDb = range->load(); b.sidechain = sc->load() > 0.5f;
         b.spectral = spec->load() > 0.5f; b.specAuto = specAuto->load() > 0.5f; b.specTilt = specTilt->load() > 0.5f;
         b.specAttackMs = specAtk->load(); b.specReleaseMs = specRel->load(); b.specDensity = specDens->load() / 100.0;
+        b.dynAuto = dynAuto->load() > 0.5f; b.dynAttackMs = dynAtk->load(); b.dynReleaseMs = dynRel->load();
         return b;
     }
 };

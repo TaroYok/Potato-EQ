@@ -17,12 +17,12 @@ namespace arc
 {
 constexpr double kPi = 3.14159265358979323846;
 
-enum class BandType { Bell, LowShelf, HighShelf, LowCut, HighCut, Notch, BandPass, TiltShelf, Count };
+enum class BandType { Bell, LowShelf, HighShelf, LowCut, HighCut, Notch, BandPass, TiltShelf, FlatTilt, AllPass, Count };   // saved by index: only append
 enum class Placement { Stereo, Left, Right, Mid, Side, Count };
 
 inline const char* bandTypeName (BandType t)
 {
-    static const char* n[] = { "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Band Pass", "Tilt Shelf" };
+    static const char* n[] = { "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Band Pass", "Tilt Shelf", "Flat Tilt", "All Pass" };
     return n[(int) t];
 }
 inline const char* placementName (Placement p)
@@ -34,9 +34,10 @@ inline const char* placementName (Placement p)
 // Slopes offered for cut filters (dB/oct). Shelves use 6 or 12.
 constexpr std::array<int, 8> kSlopes { 6, 12, 18, 24, 36, 48, 72, 96 };
 
+inline bool typeIsTilt (BandType t) { return t == BandType::TiltShelf || t == BandType::FlatTilt; }
 inline bool typeHasGain (BandType t)
 {
-    return t == BandType::Bell || t == BandType::LowShelf || t == BandType::HighShelf || t == BandType::TiltShelf;
+    return t == BandType::Bell || t == BandType::LowShelf || t == BandType::HighShelf || typeIsTilt (t);
 }
 inline bool typeHasSlope (BandType t)
 {
@@ -57,12 +58,16 @@ struct BandSettings
     bool dynamic = false;
     double thresholdDb = -24.0, rangeDb = -6.0;
     bool sidechain = false;   // dynamic detection listens to the external sidechain input
+    bool dynAuto = false;     // threshold, attack and release follow the audio (normal dynamic bands)
+    double dynAttackMs = 3.0, dynReleaseMs = 120.0;
     // spectral dynamics: the dynamic part acts only on the frequencies inside the band that exceed the threshold
     bool spectral = false, specAuto = true, specTilt = true;
     double specAttackMs = 10.0, specReleaseMs = 120.0, specDensity = 0.5;
 
     bool active() const { return used && ! bypass; }
     bool isSpectral() const { return active() && dynamic && spectral && typeSupportsDynamic (type); }
+    bool isWholeBandDynamic() const { return active() && dynamic && ! spectral && typeSupportsDynamic (type); }
+    bool autoThreshold() const { return spectral ? specAuto : dynAuto; }
 };
 
 struct Section
@@ -183,6 +188,21 @@ inline SectionSet designBand (const BandSettings& b, double gainDb, double fs)
             first (g / std::sqrt (G), 1.0, G, std::pow (10.0, gainDb / 40.0));
             break;
         }
+        case BandType::FlatTilt:
+        {
+            // a straight line: gentle shelves 1.25 octaves apart add up to gainDb from 20 Hz to 20 kHz, 0 dB at freq
+            constexpr int n = 8;
+            const double G = std::pow (10.0, -gainDb / n / 20.0);
+            for (int i = 0; i < n; ++i) first (prewarp (20.0 * std::pow (2.0, 1.25 * (i + 0.5)), fs) / std::sqrt (G), 1.0, G);
+            set.s[0].outGain = 1.0 / std::abs (set.response (b.freq, fs));
+            break;
+        }
+        case BandType::AllPass:
+        {
+            const double k = 1.0 / q;
+            second (g, k, 1.0, -2.0 * k, 0.0);
+            break;
+        }
         case BandType::LowCut:
         case BandType::HighCut:
         {
@@ -235,15 +255,69 @@ inline Section detectorSection (const BandSettings& b, double fs)
     return s;
 }
 
+// What "solo" lets through: the part of the spectrum a band works on (for cuts: the part it removes).
+inline SectionSet soloSections (const BandSettings& b, double fs)
+{
+    BandSettings f;
+    f.freq = b.freq; f.q = 0.7071; f.slope = 24;
+    switch (b.type)
+    {
+        case BandType::LowShelf:  f.type = BandType::HighCut; return designBand (f, 0.0, fs);
+        case BandType::HighShelf: f.type = BandType::LowCut;  return designBand (f, 0.0, fs);
+        case BandType::LowCut:    f.type = BandType::HighCut; f.slope = b.slope; return designBand (f, 0.0, fs);
+        case BandType::HighCut:   f.type = BandType::LowCut;  f.slope = b.slope; return designBand (f, 0.0, fs);
+        default: break;
+    }
+    f.type = BandType::BandPass; f.q = std::clamp (b.q, 0.5, 20.0);
+    auto set = designBand (f, 0.0, fs);
+    set.add() = set.s[0];   // twice, so neighbours are clearly quieter
+    return set;
+}
+
 // Gain change produced by the dynamic EQ for a detector level.
-// Behaves like a 2:1 compressor/expander on the band, limited to +/- range.
+// Behaves like a 2:1 compressor/expander on the band with a 6 dB soft knee, limited to +/- range.
 inline double dynamicDelta (double levelDb, double thresholdDb, double rangeDb)
 {
-    const double over = levelDb - thresholdDb;
-    if (over <= 0.0) return 0.0;
-    const double d = std::min (std::abs (rangeDb), over * 0.5);
+    constexpr double knee = 6.0;
+    const double over = levelDb - thresholdDb, in = over + knee / 2;
+    if (in <= 0.0) return 0.0;
+    const double d = std::min (std::abs (rangeDb), over >= knee / 2 ? over * 0.5 : in * in / (4.0 * knee));
     return rangeDb < 0 ? -d : d;
 }
+
+// Listens to a normal dynamic band's region and says how far the band should move (dB).
+// Shared by the zero-latency engine and the linear-phase path, so both react the same way.
+struct BandDetector
+{
+    std::array<SectionState, 2> st;
+    double env = 0, typicalDb = 0, heard = 0;
+
+    void reset() { for (auto& s : st) s.reset(); env = typicalDb = heard = 0; }
+
+    // a, c: the channels the band works on (either may be null); call with short blocks
+    double process (const BandSettings& b, const double* a, const double* c, int n, double fs)
+    {
+        const auto sec = detectorSection (b, fs);
+        // auto: low bands get slower times, so the gain doesn't follow single bass cycles (distortion)
+        const double atkMs = b.dynAuto ? std::clamp (1500.0 / b.freq, 1.0, 20.0) : b.dynAttackMs;
+        const double relMs = b.dynAuto ? std::clamp (80.0 + 6000.0 / b.freq, 80.0, 250.0) : b.dynReleaseMs;
+        const double att = std::exp (-1000.0 / (fs * std::max (0.1, atkMs))), rel = std::exp (-1000.0 / (fs * std::max (0.1, relMs)));
+        for (int i = 0; i < n; ++i)
+        {
+            double x = 0.0;
+            if (a) x = std::max (x, std::abs (st[0].process (sec, a[i])));
+            if (c) x = std::max (x, std::abs (st[1].process (sec, c[i])));
+            const double k = x > env ? att : rel;
+            env = k * env + (1 - k) * x;
+        }
+        const double level = 20.0 * std::log10 (env + 1e-9);
+        if (! b.dynAuto) { heard = 0; return dynamicDelta (level, b.thresholdDb, b.rangeDb); }
+        if (level < -70.0) return 0.0;   // silence: keep the learned level for when the sound comes back
+        heard = std::min (1.5, heard + n / fs);
+        typicalDb += (level - typicalDb) * (1.0 - std::exp (-n / (fs * heard)));   // settles fast at first, then ~1.5 s memory
+        return dynamicDelta (level, typicalDb + 3.0, b.rangeDb);   // +3 dB = half the knee, so steady sound isn't touched
+    }
+};
 
 // Log-spaced helpers
 inline double freqFromNorm (double x, double lo = 10.0, double hi = 30000.0)

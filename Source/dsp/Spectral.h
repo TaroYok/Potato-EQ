@@ -11,6 +11,9 @@
 // change (2:1, limited to the band's range), weight it by the band's shape, smooth it over time (attack /
 // release) and apply it to the spectrum. The static part of the band (its gain knob) still runs in the
 // normal EQ filters; only the dynamic part lives here. Latency = FFT size while any band is spectral.
+//
+// Linear-phase mode also runs its normal dynamic bands here: changing only the size of each frequency, never
+// its phase, keeps them linear phase. Their detector is the same one the zero-latency engine uses.
 
 #include "EqEngine.h"
 #include <algorithm>
@@ -74,7 +77,9 @@ public:
         for (auto& b : inBuf) b.assign (kMaxN, 0.0f);
         for (auto& b : outAcc) b.assign (kMaxN, 0.0f);
         for (auto& b : outReady) b.assign (kMaxN / 4, 0.0f);
+        for (auto& b : dryBuf) b.assign (kMaxN, 0.0f);
         scBuf.assign (kMaxN, 0.0f);
+        shown.assign (kMaxBins, 0.0f);
         window.assign (kMaxN, 0.0f);
         X.assign (kMaxN, {}); SC.assign (kMaxN, {});
         SL.assign (kMaxBins, {}); SR.assign (kMaxBins, {});
@@ -105,18 +110,20 @@ public:
         for (auto& b : inBuf) std::fill (b.begin(), b.end(), 0.0f);
         for (auto& b : outAcc) std::fill (b.begin(), b.end(), 0.0f);
         for (auto& b : outReady) std::fill (b.begin(), b.end(), 0.0f);
+        for (auto& b : dryBuf) std::fill (b.begin(), b.end(), 0.0f);
         std::fill (scBuf.begin(), scBuf.end(), 0.0f);
-        for (auto& s : state) { std::fill (s.g.begin(), s.g.end(), 0.0f); s.baselineValid = false; s.amount = 0; }
+        for (auto& s : state) { std::fill (s.g.begin(), s.g.end(), 0.0f); s.baselineValid = false; s.amount = 0; s.det.reset(); }
         pos = N - hop; readPos = 0;
         for (auto& a : shownDb) a.store (0.0f, std::memory_order_relaxed);
         for (auto& a : bandAmount) a.store (0.0f, std::memory_order_relaxed);
     }
 
-    void setBands (const std::array<BandSettings, kNumBands>& b) { bands = b; }
-    bool anySpectral() const { return std::any_of (bands.begin(), bands.end(), [] (const BandSettings& s) { return s.isSpectral(); }); }
+    // wholeBands: also run the normal dynamic bands (linear-phase mode, where the engine's filters don't run)
+    void setBands (const std::array<BandSettings, kNumBands>& b, bool wholeBands = false) { bands = b; runWhole = wholeBands; }
 
     // io: the signal after the EQ filters (it is also what the spectral bands listen to, unless sidechained)
-    void process (float* const* io, int numCh, int numSamples, const float* const* sc = nullptr, int scCh = 0)
+    // dry: two channels from before the EQ, time-aligned with io; normal dynamic bands listen to it (default: io)
+    void process (float* const* io, int numCh, int numSamples, const float* const* sc = nullptr, int scCh = 0, const float* const* dry = nullptr)
     {
         if (numCh <= 0) return;
         numCh = std::min (numCh, 2);
@@ -125,6 +132,7 @@ public:
         {
             const float l = io[0][i], r = numCh > 1 ? io[1][i] : l;
             inBuf[0][(size_t) pos] = l; inBuf[1][(size_t) pos] = r;
+            dryBuf[0][(size_t) pos] = dry ? dry[0][i] : l; dryBuf[1][(size_t) pos] = dry ? dry[1][i] : r;
             scBuf[(size_t) pos] = scPresent ? (scCh > 1 ? 0.5f * (sc[0][i] + sc[1][i]) : sc[0][i]) : 0.0f;
             io[0][i] = outReady[0][(size_t) readPos];
             if (numCh > 1) io[1][i] = outReady[1][(size_t) readPos];
@@ -132,7 +140,7 @@ public:
             if (pos == N)
             {
                 frame();
-                for (auto& b : inBuf) std::copy (b.begin() + hop, b.begin() + N, b.begin());
+                for (auto* set : { &inBuf, &dryBuf }) for (auto& b : *set) std::copy (b.begin() + hop, b.begin() + N, b.begin());
                 std::copy (scBuf.begin() + hop, scBuf.begin() + N, scBuf.begin());
                 pos = N - hop; readPos = 0;
             }
@@ -142,7 +150,7 @@ public:
     // ---- for the display (any thread) ----
     double binHz() const { return fs / N; }
     int numBins() const { return N / 2 + 1; }
-    // total gain change at a bin, dB (negative = reduction); sampled from the latest frame
+    // gain change the spectral bands make at a bin, dB (negative = reduction); sampled from the latest frame
     float shownGainDb (int bin) const { return shownDb[(size_t) std::clamp (bin, 0, kMaxBins - 1)].load (std::memory_order_relaxed); }
     // strongest gain change a band is currently making, dB
     float activity (int band) const { return bandAmount[(size_t) band].load (std::memory_order_relaxed); }
@@ -158,7 +166,36 @@ private:
         BandType type = BandType::Bell; double freq = 0, q = 0; int slope = 0; bool keyValid = false;
         float baseline = 0; bool baselineValid = false;
         float amount = 0;
+        BandDetector det;            // normal dynamic bands
     };
+
+    // How far a normal dynamic band should move for this frame. Reads the hop in the middle of the frame:
+    // frames advance by one hop, so the detector hears every sample once and the move lines up with the sound.
+    double wholeBandDelta (BandState& st, const BandSettings& b)
+    {
+        constexpr int kSub = 32;
+        double delta = 0.0;
+        for (int off = (N - hop) / 2; off < (N + hop) / 2; off += kSub)
+        {
+            double a[kSub], c[kSub];
+            const bool useSc = b.sidechain && scPresent, both = ! useSc && b.place == Placement::Stereo;
+            for (int i = 0; i < kSub; ++i)
+            {
+                const double l = dryBuf[0][(size_t) (off + i)], r = dryBuf[1][(size_t) (off + i)];
+                c[i] = r;
+                if (useSc) { a[i] = scBuf[(size_t) (off + i)]; continue; }
+                switch (b.place)
+                {
+                    case Placement::Right: a[i] = r; break;
+                    case Placement::Mid:   a[i] = 0.5 * (l + r); break;
+                    case Placement::Side:  a[i] = 0.5 * (l - r); break;
+                    default:               a[i] = l; break;
+                }
+            }
+            delta = st.det.process (b, a, both ? c : nullptr, kSub, fs);
+        }
+        return delta;
+    }
 
     static int targetOf (Placement p)
     {
@@ -209,12 +246,16 @@ private:
         std::array<bool, kVariants> need {};
         bool anyBand = false;
         for (auto& b : bands)
+        {
+            anyBand = anyBand || (runWhole && b.isWholeBandDynamic());
             if (b.isSpectral())
             {
                 anyBand = true;
                 need[(size_t) ((b.sidechain && scPresent) ? (int) vSc : detectorOf (b.place))] = true;
             }
+        }
         for (auto& g : gainDb) std::fill (g.begin(), g.begin() + nb, 0.0f);
+        std::fill (shown.begin(), shown.end(), 0.0f);
         if (anyBand)
         {
             if (need[vSc])
@@ -252,6 +293,16 @@ private:
             {
                 const auto& b = bands[(size_t) bi];
                 auto& st = state[(size_t) bi];
+                if (runWhole && b.isWholeBandDynamic())
+                {
+                    updateWeight (st, b);
+                    st.amount = (float) wholeBandDelta (st, b);
+                    // shortcut: scales one fixed shape, so a bell's width doesn't change with its gain; recompute the shape per frame if that's ever audible
+                    auto& out = gainDb[(size_t) targetOf (b.place)];
+                    for (int k = st.k0; k <= st.k1; ++k) out[(size_t) k] += st.amount * st.weight[(size_t) k];
+                    continue;
+                }
+                st.det.reset();
                 if (! b.isSpectral()) { st.amount = 0; st.baselineValid = false; continue; }
                 updateWeight (st, b);
                 if (st.k1 < st.k0) { st.amount = 0; continue; }
@@ -308,6 +359,7 @@ private:
                     g = coef * g + (1 - coef) * t;
                     const float applied = g * st.weight[(size_t) k];
                     out[(size_t) k] += applied;
+                    shown[(size_t) k] += b.place == Placement::Left || b.place == Placement::Right ? 0.5f * applied : applied;
                     if (std::abs (applied) > std::abs (strongest)) strongest = applied;
                 }
                 st.amount = strongest;
@@ -334,12 +386,9 @@ private:
                 l *= dbToGain (gainDb[vLeft][(size_t) k]);
                 r *= dbToGain (gainDb[vRight][(size_t) k]);
                 SL[(size_t) k] = l; SR[(size_t) k] = r;
-                shownDb[(size_t) k].store (gainDb[vStereo][(size_t) k] + gainDb[vMid][(size_t) k] + gainDb[vSide][(size_t) k]
-                                           + 0.5f * (gainDb[vLeft][(size_t) k] + gainDb[vRight][(size_t) k]), std::memory_order_relaxed);
             }
         }
-        else
-            for (int k = 0; k < nb; ++k) shownDb[(size_t) k].store (0.0f, std::memory_order_relaxed);
+        for (int k = 0; k < nb; ++k) shownDb[(size_t) k].store (shown[(size_t) k], std::memory_order_relaxed);
 
         // ---- synthesis: rebuild the packed spectrum (L + jR), inverse FFT, window, overlap-add
         for (int k = 0; k < nb; ++k) X[(size_t) k] = SL[(size_t) k] + std::complex<float> (0.0f, 1.0f) * SR[(size_t) k];
@@ -365,10 +414,10 @@ private:
 
     double fs = 48000.0;
     int resIndex = 1, N = 2048, hop = 512, pos = 0, readPos = 0;
-    bool scPresent = false;
+    bool scPresent = false, runWhole = false;
     std::array<Fft, 3> ffts;
-    std::array<std::vector<float>, 2> inBuf, outAcc, outReady;
-    std::vector<float> scBuf, window, dens;
+    std::array<std::vector<float>, 2> inBuf, dryBuf, outAcc, outReady;
+    std::vector<float> scBuf, window, dens, shown;
     std::vector<std::complex<float>> X, SC, SL, SR;
     std::array<std::vector<double>, kVariants> power, cum;
     std::array<std::vector<float>, kVariants> gainDb;

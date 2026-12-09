@@ -211,6 +211,8 @@ Path shapeGlyph (arc::BandType t)
         case T::Notch:     p.startNewSubPath (1, 5); p.lineTo (11, 5); p.cubicTo (12.6f, 5, 13, 15, 14, 15); p.cubicTo (15, 15, 15.4f, 5, 17, 5); p.lineTo (27, 5); break;
         case T::BandPass:  p.startNewSubPath (2, 15); p.cubicTo (8, 15, 10, 4, 14, 4); p.cubicTo (18, 4, 20, 15, 26, 15); break;
         case T::TiltShelf: p.startNewSubPath (1, 12); p.cubicTo (9, 12, 11, 11, 14, 8); p.cubicTo (17, 5, 19, 4, 27, 4); break;
+        case T::FlatTilt:  p.startNewSubPath (1, 13); p.lineTo (27, 3); break;
+        case T::AllPass:   p.startNewSubPath (1, 8); p.lineTo (27, 8); p.addEllipse (10.5f, 4.5f, 7, 7); break;
         default:           p.startNewSubPath (1, 8); p.lineTo (27, 8); break;
     }
     return p;
@@ -221,6 +223,9 @@ Path icon (Icon i)
     Path p;
     switch (i)
     {
+        case Icon::solo:   // headphones
+                           p.addCentredArc (8, 8.5f, 5.5f, 5.5f, 0, -MathConstants<float>::halfPi, MathConstants<float>::halfPi, true);
+                           p.addRoundedRectangle (2.5f, 8.5f, 2.6f, 4.8f, 1.0f); p.addRoundedRectangle (10.9f, 8.5f, 2.6f, 4.8f, 1.0f); break;
         case Icon::prev:   p.startNewSubPath (10, 3.5f); p.lineTo (5.5f, 8); p.lineTo (10, 12.5f); break;
         case Icon::next:   p.startNewSubPath (6, 3.5f); p.lineTo (10.5f, 8); p.lineTo (6, 12.5f); break;
         case Icon::save:   p.startNewSubPath (8, 2.5f); p.lineTo (8, 9.5f); p.startNewSubPath (5, 6.8f); p.lineTo (8, 9.8f); p.lineTo (11, 6.8f);

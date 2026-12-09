@@ -266,6 +266,82 @@ int main()
         near ("vocal: high-pass suggested at", r.curve.hpfHz, 80, 0.1);
     }
 
+    std::printf ("\n-- flat tilt, all pass, solo, dynamics\n");
+    {
+        BandSettings t; t.used = true; t.type = BandType::FlatTilt; t.freq = 1000;
+        const auto tilt = designBand (t, 12, fs);
+        near ("flat tilt +12: 0 dB at the pivot", tilt.magnitudeDb (1000, fs), 0, 0.01);
+        double worst = 0;
+        for (double f = 60; f < 8000; f *= 1.1) worst = std::max (worst, std::abs (tilt.magnitudeDb (f, fs) - 12.0 * std::log2 (f / 1000) / 10.0));
+        check (worst < 0.6, "flat tilt is a straight line, 60 Hz - 8 kHz (worst dB)", worst, 0);
+        t.freq = 200; near ("flat tilt pivot moves", designBand (t, -12, fs).magnitudeDb (200, fs), 0, 0.01);
+
+        BandSettings ap; ap.used = true; ap.type = BandType::AllPass; ap.freq = 1000; ap.q = 1;
+        const auto a = designBand (ap, 0, fs);
+        double dev = 0; for (double f = 20; f < 20000; f *= 1.2) dev = std::max (dev, std::abs (a.magnitudeDb (f, fs)));
+        check (dev < 0.001, "all pass leaves the level alone", dev, 0);
+        near ("all pass flips the phase at its frequency", a.response (1000, fs).real(), -1, 0.001);
+
+        BandSettings s; s.used = true; s.freq = 1000; s.q = 2;
+        near ("solo bell: passes its centre", soloSections (s, fs).magnitudeDb (1000, fs), 0, 0.01);
+        check (soloSections (s, fs).magnitudeDb (100, fs) < -35, "solo bell: far frequencies gone", soloSections (s, fs).magnitudeDb (100, fs), -50);
+        s.type = BandType::LowCut; s.slope = 48;
+        check (soloSections (s, fs).magnitudeDb (100, fs) > -0.1 && soloSections (s, fs).magnitudeDb (4000, fs) < -80, "solo low cut: plays what is removed", soloSections (s, fs).magnitudeDb (100, fs), 0);
+
+        near ("knee: nothing 3 dB below the threshold", dynamicDelta (-33, -30, -12), 0, 1e-9);
+        near ("knee: joins the 2:1 line 3 dB above", dynamicDelta (-27.0001, -30, -12), -1.5, 0.001);
+        near ("range still limits", dynamicDelta (0, -30, -6), -6, 1e-9);
+
+        // detector: level steps from -40 to -10 dBFS; how long until half of the range is reached?
+        auto halfTime = [fs] (double attackMs)
+        {
+            BandSettings b; b.used = b.dynamic = true; b.freq = 1000; b.q = 1; b.thresholdDb = -30; b.rangeDb = -6; b.dynAttackMs = attackMs;
+            BandDetector d; double x[32]; int n = 0;
+            for (int k = 0; k < 4000; ++k)
+            {
+                const double amp = k < 1000 ? 0.01 : 0.316;
+                for (auto& v : x) v = amp * std::sin (2 * kPi * 1000 * n++ / fs);
+                const double g = d.process (b, x, nullptr, 32, fs);
+                if (k >= 1000 && g < -3) return (k - 1000) * 32 * 1000.0 / fs;
+            }
+            return 1e9;
+        };
+        check (halfTime (1) < 5 && halfTime (100) > 10 * halfTime (1), "attack knob: 100 ms reacts later than 1 ms (ms)", halfTime (100), 30);
+
+        // auto threshold: steady sound is left alone at any level; a louder moment is caught
+        for (double level : { 0.003, 0.3 })
+        {
+            BandSettings b; b.used = b.dynamic = b.dynAuto = true; b.freq = 1000; b.q = 1; b.rangeDb = -9;
+            BandDetector d; double x[32]; int n = 0; double steady = 0, hit = 0;
+            for (int k = 0; k < 4700; ++k)
+            {
+                const double amp = k < 4500 ? level : level * 3.16;   // 3 s steady, then 10 dB up
+                for (auto& v : x) v = amp * std::sin (2 * kPi * 1000 * n++ / fs);
+                const double g = d.process (b, x, nullptr, 32, fs);
+                if (k > 1500 && k < 4500) steady = std::min (steady, g);
+                if (k >= 4500) hit = std::min (hit, g);
+            }
+            check (steady > -0.2, "auto threshold: steady tone untouched (dB)", steady, 0);
+            check (hit < -2.5, "auto threshold: +10 dB moment pulled down (dB)", hit, -3.5);
+        }
+
+        // linear-phase path: normal dynamic bands inside SpectralDynamics act like the engine
+        auto whole = [fs] (double amp, Placement pl, bool opposite)
+        {
+            std::array<BandSettings, kNumBands> bs {};
+            bs[0].used = bs[0].dynamic = true; bs[0].freq = 1000; bs[0].q = 1; bs[0].thresholdDb = -40; bs[0].rangeDb = -6; bs[0].place = pl;
+            SpectralDynamics sd; sd.prepare (fs); sd.setBands (bs, true);
+            std::vector<float> L ((size_t) fs), R ((size_t) fs);
+            for (size_t i = 0; i < L.size(); ++i) { L[i] = (float) (amp * std::sin (2 * kPi * 1000 * (double) i / fs)); R[i] = opposite ? -L[i] : L[i]; }
+            runSpectral (sd, L, R);
+            return 20 * std::log10 (toneAmp (L, 1000, fs, (int) fs / 2, (int) fs / 4) / amp);
+        };
+        near ("linear phase: dynamic bell pulls loud 1 kHz down", whole (0.5, Placement::Stereo, false), -6, 0.2);
+        near ("linear phase: quiet signal left alone", whole (0.001, Placement::Stereo, false), 0, 0.05);
+        near ("linear phase: Side band ignores Mid", whole (0.5, Placement::Side, false), 0, 0.05);
+        near ("linear phase: Side band acts on Side", whole (0.5, Placement::Side, true), -6, 0.2);
+    }
+
     // ======================== spectral dynamics
     std::printf ("\n-- spectral dynamics\n");
     {

@@ -89,7 +89,18 @@ public:
     double getFs() const { return fs.load(); }
 
     arc::BandSettings bandSettings (int b) const { return bandParams[(size_t) b].read(); }
-    float dynamicDelta (int b) const { return engine.dynamicDelta (b); }
+    float dynamicDelta (int b) const   // how far a normal dynamic band is moving right now, dB
+    {
+        if (! linearActive.load()) return engine.dynamicDelta (b);
+        return bandSettings (b).isWholeBandDynamic() ? spectral.activity (b) : 0.0f;
+    }
+    // solo: hear only what one band works on (-1 = off). Momentary: never saved, and the meters keep reading the full sound.
+    void setSolo (int band) { soloBand = band; }
+    int getSolo() const { return soloBand.load(); }
+    // bands as text for the clipboard, so they can be pasted into another Potato EQ
+    juce::String copyBands (int onlyBand = -1) const;
+    int pasteBands (const juce::String&);          // returns how many bands were added
+    static bool canPaste (const juce::String& text) { return text.startsWith ("<PotatoEQBands"); }
     // spectral dynamics (display)
     const arc::SpectralDynamics& spectralDynamics() const { return spectral; }
     bool spectralActive() const { return specActive.load(); }
@@ -119,6 +130,7 @@ private:
     void run() override;                  // background thread: auto-EQ fitting + linear-phase FIR design
     void analyseForLearning (const juce::AudioBuffer<float>&, int numSamples);
     void buildLinearPhase();
+    void applySolo (juce::AudioBuffer<float>&, int numCh, int numSamples);
     std::array<double, arc::kSpecBins> totalCurveAtBins (const std::array<arc::BandSettings, arc::kNumBands>&, const arc::AutoCurve&, double amount) const;
     std::array<arc::BandSettings, arc::kNumBands> readAllBands() const;
 
@@ -130,6 +142,16 @@ private:
     arc::EqEngine engine;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outSmooth;
     std::vector<float> monoScratch;
+
+    // linear phase: the input and the mono sidechain, delayed as much as the FIR delays the sound
+    juce::AudioBuffer<float> alignRing, aligned;   // channels: L, R, sidechain
+    int alignPos = 0;
+
+    std::atomic<int> soloBand { -1 };
+    arc::BandSettings soloShape;
+    std::array<std::array<arc::SectionState, arc::kMaxSections>, 2> soloSt;
+    int lastSolo = -1;
+    float soloMix = 0.0f;
 
     // learning (audio thread fills, background thread reads)
     static constexpr int kLearnOrder = 14, kLearnSize = 1 << kLearnOrder, kLearnHop = kLearnSize / 2;   // 2.9 Hz bins at 48 kHz

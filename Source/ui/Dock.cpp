@@ -31,7 +31,7 @@ void DockKnob::paint (Graphics& g)
     else
     {
         g.setColour (neon::textOff); g.setFont (neon::font (compact ? 12.5f : 14.0f, true));
-        g.drawText (showValue ? String (CharPointer_UTF8 ("\xe2\x80\x93")) : String(), block.removeFromTop (18), Justification::centredLeft);
+        g.drawText (showValue ? offText : String(), block.removeFromTop (18), Justification::centredLeft);
     }
     g.setColour (slider.isEnabled() && showValue ? neon::textDim : neon::textOff);
     g.setFont (neon::font (11.0f));
@@ -95,10 +95,25 @@ BandDock::BandDock (PotatoEQProcessor& p, bool isCompact) : proc (p), compact (i
     slope.onClick = [this] { showSlopeMenu(); };
     place.onClick = [this] { showPlaceMenu(); };
     for (auto* k : { &freq, &gain, &q, &thr, &range }) addAndMakeVisible (*k);
-    thr.slider.setTooltip ("Threshold: above this level the dynamic band starts to move.");
+    thr.slider.setTooltip ("Threshold: above this level the dynamic band starts to move. Shows Auto while it follows the audio; switch Auto off under More to set it yourself.");
     range.slider.setTooltip ("Range: how far the dynamic band can move (negative = turn down when loud).");
     for (auto* b : { &dyn, &sc, &spec }) { b->setClickingTogglesState (true); addAndMakeVisible (*b); }
     for (auto* b : { &power, &del, &more }) addAndMakeVisible (*b);
+    addAndMakeVisible (solo);
+    solo.onHold = [this] (bool on)
+    {
+        auto* f = band >= 0 ? proc.apvts.getParameter (params::bandId (band, "freq")) : nullptr;
+        proc.setSolo (on ? band : -1);
+        if (f == nullptr) return;
+        soloStartFreq = proc.bandSettings (band).freq;
+        if (on) f->beginChangeGesture(); else f->endChangeGesture();
+    };
+    solo.onSweep = [this] (float px)
+    {
+        if (band < 0) return;
+        auto* f = proc.apvts.getParameter (params::bandId (band, "freq"));
+        f->setValueNotifyingHost (f->convertTo0to1 ((float) jlimit (10.0, 30000.0, soloStartFreq * std::pow (2.0, px / 60.0))));
+    };
     power.onClick = [this]
     {
         if (band < 0) return;
@@ -117,10 +132,11 @@ BandDock::BandDock (PotatoEQProcessor& p, bool isCompact) : proc (p), compact (i
     startTimerHz (15);
 }
 
-BandDock::~BandDock() { stopTimer(); }
+BandDock::~BandDock() { stopTimer(); solo.hold (false); }
 
 void BandDock::setBand (int b)
 {
+    solo.hold (false);
     aDynDot.reset(); aSpecDot.reset(); aScDot.reset();
     aFreq.reset(); aGain.reset(); aQ.reset(); aThr.reset(); aRange.reset(); aDyn.reset(); aSc.reset(); aSpec.reset();
     band = b;
@@ -157,7 +173,7 @@ void BandDock::refreshLook()
 {
     const auto c = band >= 0 ? neon::bandColour (band) : neon::violet;
     for (auto* k : { &freq, &gain, &q, &thr, &range }) k->slider.setColour (Slider::rotarySliderFillColourId, c);
-    for (auto* b : { &dyn, &sc, &spec, &power, &del, &more }) b->accent = c;
+    for (auto* b : { &dyn, &sc, &spec, &power, &del, &more, (neon::IconButton*) &solo }) b->accent = c;
     for (auto* b : { &shape, &slope, &place }) b->accent = c;
     for (auto* d : { &dynDot, &specDot, &scDot }) d->accent = c;
 }
@@ -182,9 +198,12 @@ void BandDock::timerCallback()
     for (auto* k : { &freq, &gain, &q, &thr, &range }) k->showValue = has;
     freq.slider.setEnabled (has); q.slider.setEnabled (has);
     gain.slider.setEnabled (has && arc::typeHasGain (s.type));
-    thr.slider.setEnabled (dynOn && ! (s.isSpectral() && s.specAuto)); range.slider.setEnabled (dynOn);
+    thr.slider.setEnabled (dynOn && ! s.autoThreshold());
+    thr.offText = dynOn ? String ("Auto") : range.offText;
+    solo.setEnabled (has);
+    range.slider.setEnabled (dynOn);
     dyn.setEnabled (dynOk); spec.setEnabled (dynOk); sc.setEnabled (dynOn);
-    power.setEnabled (has); del.setEnabled (has); more.setEnabled (dynOk);
+    power.setEnabled (has); del.setEnabled (has); more.setEnabled (compact ? has : dynOk);
     power.setToggleState (has && ! s.bypass, dontSendNotification);
     if (dynOn != lastDynamic) { lastDynamic = dynOn; resized(); }
     for (auto* b : { (Component*) &shape, (Component*) &slope, (Component*) &place }) b->repaint();
@@ -233,17 +252,19 @@ void BandDock::resized()
         for (auto* k : { &freq, &gain, &q, &thr, &range }) k->setVisible (false);
         for (auto* b : { &dyn, &sc, &spec }) b->setVisible (false);
         const int y0 = (getHeight() - 32) / 2;
-        shape.setBounds (44, y0, 50, 32);
-        slope.setBounds (100, y0, 98, 32);
-        place.setBounds (204, y0, 46, 32);
+        shape.setBounds (44, y0, 48, 32);
+        slope.setBounds (96, y0, 82, 32);
+        place.setBounds (182, y0, 38, 32);
+        solo.setBounds (224, y0 + 1, 28, 30);
         dynDot.setBounds (266, y0, 82, 32); specDot.setBounds (350, y0, 80, 32); scDot.setBounds (432, y0, 98, 32);
         power.setBounds (544, y0 + 1, 34, 30); del.setBounds (582, y0 + 1, 34, 30); more.setBounds (620, y0 + 1, 34, 30);
         return;
     }
     const int y0 = (getHeight() - 32) / 2;
-    shape.setBounds (52, y0, 50, 32);
-    slope.setBounds (108, y0, 98, 32);
-    place.setBounds (212, y0, 46, 32);
+    shape.setBounds (52, y0, 48, 32);
+    slope.setBounds (104, y0, 84, 32);
+    place.setBounds (192, y0, 38, 32);
+    solo.setBounds (234, y0 + 1, 30, 30);
     const bool five = lastDynamic;
     thr.setVisible (five); range.setVisible (five);
     if (five)
@@ -336,7 +357,7 @@ void BandDock::showPlaceMenu()
     });
 }
 
-// Spectral and dynamics extras for the selected band.
+// Dynamics extras for the selected band. Auto, attack and release belong to whichever kind of dynamics is on.
 class BandMore : public neon::PopoverPanel, private Timer
 {
 public:
@@ -344,17 +365,15 @@ public:
     {
         auto& s = proc.apvts;
         for (auto* t : { &autoT, &tiltT }) addAndMakeVisible (*t);
-        aAuto = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (b, "specAuto"), autoT);
         aTilt = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (b, "specTilt"), tiltT);
-        autoT.setTooltip ("Threshold, attack and release follow the audio.");
+        autoT.setTooltip ("Threshold, attack and release follow the audio. Switch off to set them yourself.");
         tiltT.setTooltip ("Adds 3 dB/oct before detection so higher frequencies trigger a little more easily.");
         for (int i = 0; i < 3; ++i) res.addItem (s.getParameter (params::id::specRes)->getAllValueStrings()[i], i + 1);
         aRes = std::make_unique<APVTS::ComboBoxAttachment> (s, params::id::specRes, res);
-        res.setTooltip ("Spectral resolution (all spectral bands): higher is more precise in the lows but adds latency.");
+        res.setTooltip ("For spectral bands, and dynamic bands in linear phase: higher is more precise in the lows but adds latency.");
         addAndMakeVisible (res);
         for (auto* k : { &atk, &rel, &dens }) { k->knobSize = 46; k->slider.setColour (Slider::rotarySliderFillColourId, neon::bandColour (b)); addAndMakeVisible (*k); }
-        aAtk = std::make_unique<APVTS::SliderAttachment> (s, params::bandId (b, "specAtk"), atk.slider);
-        aRel = std::make_unique<APVTS::SliderAttachment> (s, params::bandId (b, "specRel"), rel.slider);
+        bindTo (proc.bandSettings (b).spectral);
         aDens = std::make_unique<APVTS::SliderAttachment> (s, params::bandId (b, "specDens"), dens.slider);
         setSize (330, 238);
         timerCallback();
@@ -365,14 +384,14 @@ public:
     {
         neon::PopoverPanel::paint (g);
         g.setColour (neon::text); g.setFont (neon::font (14.0f, true));
-        g.drawText ("Band " + String (band + 1) + ": spectral dynamics", 16, 12, 300, 20, Justification::centredLeft);
+        g.drawText ("Band " + String (band + 1) + ": " + (spectralShown ? "spectral dynamics" : "dynamics"), 16, 12, 300, 20, Justification::centredLeft);
         const auto s = proc.bandSettings (band);
         g.setColour (neon::textFaint); g.setFont (neon::font (11.0f));
-        if (! s.isSpectral())
-            g.drawText ("Turn on Spectral in the dock to use these.", 16, 32, 300, 16, Justification::centredLeft);
+        if (! s.isSpectral() && ! s.isWholeBandDynamic())
+            g.drawText ("Turn on Dynamic or Spectral in the dock to use these.", 16, 32, 300, 16, Justification::centredLeft);
         else
         {
-            const float d = proc.spectralDynamics().activity (band);
+            const float d = s.isSpectral() ? proc.spectralDynamics().activity (band) : proc.dynamicDelta (band);
             g.drawText ("Working now: " + String (d > 0 ? "+" : "") + String (d, 1) + " dB", 16, 32, 300, 16, Justification::centredLeft);
         }
         g.setColour (neon::textSoft); g.setFont (neon::font (12.5f));
@@ -388,12 +407,25 @@ private:
     void timerCallback() override
     {
         const auto s = proc.bandSettings (band);
-        const bool on = s.isSpectral();
-        for (Component* c : { (Component*) &autoT, (Component*) &tiltT, (Component*) &res, (Component*) &dens }) c->setEnabled (on);
-        atk.slider.setEnabled (on && ! s.specAuto); rel.slider.setEnabled (on && ! s.specAuto); dens.slider.setEnabled (on);
+        if (s.spectral != spectralShown) { bindTo (s.spectral); repaint(); }
+        const bool sp = s.isSpectral(), on = sp || s.isWholeBandDynamic();
+        autoT.setEnabled (on); tiltT.setEnabled (sp); dens.slider.setEnabled (sp);
+        res.setEnabled (sp || (on && proc.apvts.getRawParameterValue (params::id::phaseMode)->load() > 0.5f));
+        atk.slider.setEnabled (on && ! s.autoThreshold()); rel.slider.setEnabled (on && ! s.autoThreshold());
+        for (auto* k : { &atk, &rel }) k->offText = on ? String ("Auto") : dens.offText;
         for (auto* k : { &atk, &rel, &dens }) { k->showValue = true; k->repaint(); }
         repaint (0, 28, getWidth(), 24);
     }
+    void bindTo (bool spectral)
+    {
+        spectralShown = spectral;
+        auto& s = proc.apvts;
+        aAuto.reset(); aAtk.reset(); aRel.reset();
+        aAuto = std::make_unique<APVTS::ButtonAttachment> (s, params::bandId (band, spectral ? "specAuto" : "dynAuto"), autoT);
+        aAtk = std::make_unique<APVTS::SliderAttachment> (s, params::bandId (band, spectral ? "specAtk" : "dynAtk"), atk.slider);
+        aRel = std::make_unique<APVTS::SliderAttachment> (s, params::bandId (band, spectral ? "specRel" : "dynRel"), rel.slider);
+    }
+    bool spectralShown = false;
     PotatoEQProcessor& proc;
     int band;
     ToggleButton autoT { "Auto" }, tiltT { "Tilt" };
@@ -415,7 +447,11 @@ void BandDock::showCompactMore()
     if (band < 0) return;
     PopupMenu m;
     m.addItem (1, "Snap to " + theme::noteName (snapHz), snapHz > 0);
-    m.addItem (2, "Spectral settings...", proc.bandSettings (band).isSpectral());
+    m.addItem (2, "Dynamics settings...", proc.bandSettings (band).isSpectral() || proc.bandSettings (band).isWholeBandDynamic());
+    m.addSeparator();
+    m.addItem (3, "Copy band");
+    m.addItem (4, "Copy all bands");
+    m.addItem (5, "Paste bands", PotatoEQProcessor::canPaste (SystemClipboard::getTextFromClipboard()));
     SafePointer<BandDock> safe (this);
     const int b = band;
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&more).withMinimumWidth (170), [safe, b] (int r)
@@ -423,6 +459,8 @@ void BandDock::showCompactMore()
         if (safe == nullptr || r <= 0 || b != safe->band) return;
         if (r == 1) { safe->proc.undo.beginNewTransaction(); safe->proc.setParam (params::bandId (b, "freq"), (float) safe->snapHz); }
         if (r == 2) safe->showMore();
+        if (r == 3 || r == 4) SystemClipboard::copyTextToClipboard (safe->proc.copyBands (r == 3 ? b : -1));
+        if (r == 5) { safe->proc.undo.beginNewTransaction(); safe->proc.pasteBands (SystemClipboard::getTextFromClipboard()); }
     });
 }
 

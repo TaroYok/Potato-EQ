@@ -139,6 +139,9 @@ void PotatoEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     firSize = 8192 * mult;
     dsp::ProcessSpec spec { sampleRate, (uint32) samplesPerBlock, 2 };
     convLR.prepare (spec); convMS.prepare (spec);
+    alignRing.setSize (3, firSize); alignRing.clear(); alignPos = 0;
+    aligned.setSize (3, samplesPerBlock + 16);
+    lastSolo = -1; soloMix = 0.0f;
     firDirty = true;
     lastMode = (int) pPhase->load();
     linearActive = lastMode == 1;
@@ -149,6 +152,9 @@ std::array<arc::BandSettings, arc::kNumBands> PotatoEQProcessor::readAllBands() 
 {
     std::array<arc::BandSettings, arc::kNumBands> b;
     for (int i = 0; i < arc::kNumBands; ++i) b[(size_t) i] = bandParams[(size_t) i].read();
+    // a soloed cut steps aside, so you can hear what it removes
+    if (const int s = soloBand.load(); s >= 0)
+        if (auto& x = b[(size_t) s]; x.type == arc::BandType::LowCut || x.type == arc::BandType::HighCut) x.bypass = true;
     return b;
 }
 
@@ -241,7 +247,7 @@ void PotatoEQProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer
         lastMode = mode;
         linearActive = mode == 1;
         updateLatency();
-        if (mode == 1) { firDirty = true; convLR.reset(); convMS.reset(); }
+        if (mode == 1) { firDirty = true; convLR.reset(); convMS.reset(); alignRing.clear(); }
         else engine.reset();
     }
 
@@ -254,6 +260,21 @@ void PotatoEQProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer
     }
     else
     {
+        // dynamic bands listen to the sound from before the EQ; it and the sidechain must arrive together with the FIR's output
+        if (aligned.getNumSamples() < n) aligned.setSize (3, n);   // only if the host lied about block size
+        for (int i = 0; i < n; ++i)
+        {
+            const float in[3] = { buffer.getSample (0, i), buffer.getSample (numCh - 1, i),
+                                  scCh > 1 ? 0.5f * (scPtr[0][i] + scPtr[1][i]) : scCh > 0 ? scPtr[0][i] : 0.0f };
+            for (int c = 0; c < 3; ++c)
+            {
+                aligned.setSample (c, i, alignRing.getSample (c, alignPos));
+                alignRing.setSample (c, alignPos, in[c]);
+            }
+            alignPos = (alignPos + 1) % firSize;
+        }
+        if (scCh > 0) { scPtr[0] = aligned.getReadPointer (2); scCh = 1; }
+
         dsp::AudioBlock<float> block (buffer.getArrayOfWritePointers(), (size_t) numCh, (size_t) n);
         convLR.process (dsp::ProcessContextReplacing<float> (block));
         if (numCh == 2)
@@ -266,10 +287,11 @@ void PotatoEQProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer
         else convMS.process (dsp::ProcessContextReplacing<float> (block));   // keeps latency identical in mono
     }
 
-    // spectral dynamics: per-frequency dynamic bands (adds latency only while a band is spectral)
+    // spectral dynamics: per-frequency dynamic bands, plus the normal dynamic bands in linear phase
+    // (adds latency only while there is such a band)
     {
         const auto all = readAllBands();
-        const bool want = std::any_of (all.begin(), all.end(), [] (const arc::BandSettings& b) { return b.isSpectral(); });
+        const bool want = std::any_of (all.begin(), all.end(), [mode] (const arc::BandSettings& b) { return b.isSpectral() || (mode == 1 && b.isWholeBandDynamic()); });
         const int res = jlimit (0, 2, (int) pSpecRes->load());
         if (want != specActive.load() || (want && res != spectral.resolution()))
         {
@@ -280,8 +302,9 @@ void PotatoEQProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer
         }
         if (want)
         {
-            spectral.setBands (all);
-            spectral.process (buffer.getArrayOfWritePointers(), numCh, n, scCh > 0 ? scPtr : nullptr, scCh);
+            spectral.setBands (all, mode == 1);
+            spectral.process (buffer.getArrayOfWritePointers(), numCh, n, scCh > 0 ? scPtr : nullptr, scCh,
+                              mode == 1 ? aligned.getArrayOfReadPointers() : nullptr);
         }
     }
 
@@ -369,6 +392,41 @@ void PotatoEQProcessor::processBlock (AudioBuffer<float>& fullBuffer, MidiBuffer
     }
     pushMono (postFifo);
     shareFifo.push (monoScratch.data(), n);
+    applySolo (buffer, numCh, n);   // last, so auto level and the meters never react to it
+}
+
+void PotatoEQProcessor::applySolo (AudioBuffer<float>& buffer, int numCh, int n)
+{
+    const int s = soloBand.load();
+    if (s < 0 && soloMix <= 0.0f) { lastSolo = -1; return; }
+    if (s >= 0)
+    {
+        soloShape = bandParams[(size_t) s].read();
+        if (s != lastSolo) for (auto& c : soloSt) for (auto& x : c) x.reset();
+        lastSolo = s;
+    }
+    const auto set = arc::soloSections (soloShape, fs.load());
+    const float step = (float) (1.0 / (0.01 * fs.load())) * (s >= 0 ? 1.0f : -1.0f);   // 10 ms fade in and out
+    float* l = buffer.getWritePointer (0);
+    float* r = numCh > 1 ? buffer.getWritePointer (1) : nullptr;
+    for (int i = 0; i < n; ++i)
+    {
+        double w[2] = { l[i], r ? r[i] : l[i] };
+        if (r != nullptr)
+            switch (soloShape.place)
+            {
+                case arc::Placement::Left:  w[1] = 0.0; break;
+                case arc::Placement::Right: w[0] = 0.0; break;
+                case arc::Placement::Mid:   w[0] = w[1] = 0.5 * (w[0] + w[1]); break;
+                case arc::Placement::Side:  w[0] = 0.5 * (w[0] - w[1]); w[1] = -w[0]; break;
+                default: break;
+            }
+        for (int c = 0; c < numCh; ++c)
+            for (int k = 0; k < set.n; ++k) w[c] = soloSt[(size_t) c][(size_t) k].process (set.s[(size_t) k], w[c]);
+        soloMix = jlimit (0.0f, 1.0f, soloMix + step);
+        l[i] += soloMix * ((float) w[0] - l[i]);
+        if (r != nullptr) r[i] += soloMix * ((float) w[1] - r[i]);
+    }
 }
 
 void PotatoEQProcessor::analyseForLearning (const AudioBuffer<float>& buffer, int numSamples)
@@ -724,6 +782,11 @@ void PotatoEQProcessor::setCurrentProgram (int i)
 
 void PotatoEQProcessor::loadParametersFrom (const ValueTree& state)
 {
+    // presets saved before these existed must sound the way they did then
+    for (int b = 0; b < arc::kNumBands; ++b)
+        for (auto* what : { "dynAuto", "dynAtk", "dynRel" })
+            if (auto* p = apvts.getParameter (params::bandId (b, what)); ! state.getChildWithProperty ("id", params::bandId (b, what)).isValid())
+                p->setValueNotifyingHost (p->getDefaultValue());
     for (const auto& child : state)
     {
         if (! child.hasType ("PARAM")) continue;
@@ -770,6 +833,9 @@ void PotatoEQProcessor::applyPreset (int index)
             setParam (params::bandId (b, "spec"), d.spectral ? 1.0f : 0.0f);
             setParam (params::bandId (b, "specAuto"), 1.0f);
             setParam (params::bandId (b, "specTilt"), 1.0f);
+            setParam (params::bandId (b, "dynAuto"), 0.0f);   // presets come with their own threshold
+            setParam (params::bandId (b, "dynAtk"), 3.0f);
+            setParam (params::bandId (b, "dynRel"), 120.0f);
             setParam (params::bandId (b, "thr"), (float) d.thr);
             setParam (params::bandId (b, "range"), (float) d.range);
             setParam (params::bandId (b, "bypass"), 0.0f);
@@ -787,6 +853,56 @@ void PotatoEQProcessor::applyPreset (int index)
     setParam (params::id::gainScale, 100.0f);
     currentPreset = index;
     updateHostDisplay (ChangeDetails().withProgramChanged (true));
+}
+
+// Everything that describes a band, except whether the slot is in use.
+static const char* const kBandFields[] = { "type", "freq", "gain", "q", "slope", "place", "bypass", "dyn", "thr", "range", "sc", "dynAuto", "dynAtk",
+                                           "dynRel", "spec", "specAuto", "specTilt", "specAtk", "specRel", "specDens" };
+
+String PotatoEQProcessor::copyBands (int onlyBand) const
+{
+    XmlElement xml ("PotatoEQBands");
+    for (int b = 0; b < arc::kNumBands; ++b)
+    {
+        if (! bandSettings (b).used || (onlyBand >= 0 && b != onlyBand)) continue;
+        auto* e = xml.createNewChildElement ("BAND");
+        for (auto* f : kBandFields) e->setAttribute (f, (double) apvts.getRawParameterValue (params::bandId (b, f))->load());
+    }
+    return xml.toString (XmlElement::TextFormat().singleLine().withoutHeader());
+}
+
+int PotatoEQProcessor::pasteBands (const String& text)
+{
+    if (! canPaste (text) || text.length() > 65536) return 0;   // the clipboard can hold anything
+    const auto xml = parseXML (text);
+    if (xml == nullptr) return 0;
+    int added = 0;
+    for (auto* e : xml->getChildWithTagNameIterator ("BAND"))
+    {
+        const int b = bandToFill();
+        if (b < 0) break;
+        for (auto* f : kBandFields)
+        {
+            auto* p = apvts.getParameter (params::bandId (b, f));
+            const auto& range = p->getNormalisableRange();
+            const double v = e->getDoubleAttribute (f, p->convertFrom0to1 (p->getDefaultValue()));
+            if (std::isfinite (v)) setParam (params::bandId (b, f), (float) jlimit ((double) range.start, (double) range.end, v));
+        }
+        // a copy that lands exactly on its original would hide it: move it up a semitone
+        for (int o = 0; o < arc::kNumBands; ++o)
+        {
+            const auto s = bandSettings (b), t = bandSettings (o);
+            if (o != b && t.used && t.type == s.type && std::abs (t.freq - s.freq) < s.freq * 0.001 && std::abs (t.gainDb - s.gainDb) < 0.05)
+            {
+                setParam (params::bandId (b, "freq"), jmin (30000.0f, (float) (s.freq * 1.0595)));
+                o = -1;   // the new spot may be taken too
+                if (bandSettings (b).freq >= 29000.0) break;
+            }
+        }
+        setParam (params::bandId (b, "used"), 1.0f);
+        ++added;
+    }
+    return added;
 }
 
 int PotatoEQProcessor::bandToFill() const

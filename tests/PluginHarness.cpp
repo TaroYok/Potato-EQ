@@ -436,6 +436,96 @@ int main (int argc, char** argv)
         check (fin && mx <= 1.0f, "spectral automation: stable output", mx, 1);
     }
 
+    std::puts ("-- dynamics in linear phase, solo, copy and paste --");
+    {
+        const double twoPi = 2 * MathConstants<double>::pi;
+        auto make = [] { auto x = std::make_unique<PotatoEQProcessor>(); x->setPlayConfigDetails (2, 2, 48000, 512); x->prepareToPlay (48000, 512); return x; };
+        auto settle = [] (PotatoEQProcessor& x) { for (int i = 0; i < 40; ++i) { Thread::sleep (25); run (x, 0.02, [] (int) { return std::make_pair (0.0f, 0.0f); }); } };
+        auto dynBand = [] (PotatoEQProcessor& x, float range)
+        {
+            x.setParam (params::bandId (0, "freq"), 1000.0f); x.setParam (params::bandId (0, "q"), 1.0f);
+            x.setParam (params::bandId (0, "dyn"), 1.0f); x.setParam (params::bandId (0, "thr"), -50.0f);
+            x.setParam (params::bandId (0, "range"), range); x.setParam (params::bandId (0, "used"), 1.0f);
+        };
+        auto pd = make();
+        dynBand (*pd, -6.0f);
+        const double zero = sineGainDb (*pd, 1000, 0);
+        pd->setParam (params::id::phaseMode, 1.0f);
+        settle (*pd);
+        check (pd->getLatencySamples() == 8192 + 71 + 2048, "linear phase + dynamic band: reported latency", pd->getLatencySamples(), 8192 + 71 + 2048);
+        const double lin = sineGainDb (*pd, 1000, pd->getLatencySamples());
+        check (std::abs (lin - zero) < 0.3 && lin < -5.5, "a dynamic band moves the same in linear phase", lin, zero);
+        check (std::abs (pd->dynamicDelta (0) + 6.0f) < 0.3f, "display sees it move", pd->dynamicDelta (0), -6);
+
+        {   // sidechain in linear phase: the dip must land on the sidechain hit, not a FIR length before it
+            auto x = std::make_unique<PotatoEQProcessor>();
+            x->setRateAndBufferSizeDetails (48000, 512); x->prepareToPlay (48000, 512);
+            check (x->getTotalNumInputChannels() == 4, "sidechain input is on by default", x->getTotalNumInputChannels(), 4);
+            dynBand (*x, -12.0f); x->setParam (params::bandId (0, "sc"), 1.0f); x->setParam (params::id::phaseMode, 1.0f);
+            AudioBuffer<float> b4 (4, 512); MidiBuffer mm; std::vector<float> out;
+            const int hit = 48000 * 2, hitEnd = hit + 14400;   // 300 ms
+            for (int off = 0; off < 48000 * 4; off += 512)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    const int n = off + i; const float v = (float) (0.1 * std::sin (twoPi * 1000 * n / 48000));
+                    for (int c = 0; c < 4; ++c) b4.setSample (c, i, c < 2 ? v : (n >= hit && n < hitEnd ? v * 5.0f : 0.0f));
+                }
+                x->processBlock (b4, mm); out.insert (out.end(), b4.getReadPointer (0), b4.getReadPointer (0) + 512);
+                Thread::sleep (1);
+            }
+            auto levelAt = [&] (int n) { float pk = 0; for (int i = -240; i < 240; ++i) pk = jmax (pk, std::abs (out[(size_t) (n + x->getLatencySamples() + i)])); return Decibels::gainToDecibels (pk / 0.1f); };
+            check (levelAt (hit - 2400) > -1.0f, "50 ms before the sidechain hit: untouched (dB)", levelAt (hit - 2400), 0);
+            check (levelAt (hit + 7200) < -10.0f, "during the hit: ducked (dB)", levelAt (hit + 7200), -12);
+        }
+
+        // solo, in both phase modes
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            auto x = make();
+            x->setParam (params::id::phaseMode, (float) mode);
+            x->setParam (params::bandId (0, "type"), (float) arc::BandType::LowCut); x->setParam (params::bandId (0, "freq"), 500.0f);
+            x->setParam (params::bandId (0, "q"), 0.7071f); x->setParam (params::bandId (0, "slope"), 5.0f); x->setParam (params::bandId (0, "used"), 1.0f);
+            settle (*x);
+            const double before = sineGainDb (*x, 100, x->getLatencySamples());
+            x->setSolo (0); settle (*x);
+            const double low = sineGainDb (*x, 100, x->getLatencySamples()), high = sineGainDb (*x, 4000, x->getLatencySamples());
+            const String m = mode ? " (linear phase)" : " (zero latency)";
+            check (before < -60 && std::abs (low) < 0.5 && high < -60, "solo a low cut: hear what it removes" + m, low, 0);
+            x->setSolo (-1); settle (*x);
+            const double after = sineGainDb (*x, 4000, x->getLatencySamples());
+            check (std::abs (after) < 0.2, "letting go brings the full sound back" + m, after, 0);
+        }
+
+        // clipboard text
+        auto from = make(), to = make();
+        dynBand (*from, -7.5f); from->setParam (params::bandId (0, "dynAtk"), 42.0f);
+        from->setParam (params::bandId (3, "type"), (float) arc::BandType::FlatTilt); from->setParam (params::bandId (3, "gain"), 4.0f); from->setParam (params::bandId (3, "used"), 1.0f);
+        check (to->pasteBands (from->copyBands()) == 2 && std::abs (to->bandSettings (0).rangeDb + 7.5) < 0.06 && std::abs (to->bandSettings (0).dynAttackMs - 42) < 0.1
+               && to->bandSettings (1).type == arc::BandType::FlatTilt, "bands pasted into another instance", to->bandSettings (0).rangeDb, -7.5);
+        check (to->pasteBands (from->copyBands (0)) == 1 && to->bandSettings (2).freq > 1040, "a copy on top of its original moves a semitone", to->bandSettings (2).freq, 1059.5);
+        check (to->pasteBands ("hello") == 0 && to->pasteBands ("<PotatoEQBands><BAND") == 0, "other clipboard text is ignored", 0, 0);
+        to->pasteBands ("<PotatoEQBands><BAND freq=\"-5\" q=\"nan\" gain=\"1e30\" type=\"99\"/></PotatoEQBands>");
+        const auto odd = to->bandSettings (3);
+        check (odd.used && odd.freq >= 10 && std::isfinite (odd.q) && odd.gainDb <= 30 && odd.type < arc::BandType::Count, "out-of-range clipboard values are limited", odd.freq, 10);
+        for (int i = 0; i < 30; ++i) to->pasteBands (from->copyBands (0));
+        check (to->bandToFill() == -1 && to->pasteBands (from->copyBands (0)) == 0, "pasting stops at 24 bands", to->bandToFill(), -1);
+
+        // projects and presets saved before dynAuto / dynAtk / dynRel existed
+        auto old = from->apvts.copyState();
+        for (int i = old.getNumChildren(); --i >= 0;)
+            if (const auto id = old.getChild (i)["id"].toString(); id.contains ("_dynA") || id.contains ("_dynR")) old.removeChild (i, nullptr);
+        for (int viaPreset = 0; viaPreset < 2; ++viaPreset)
+        {
+            auto x = make();
+            x->setParam (params::bandId (0, "dynAuto"), 1.0f); x->setParam (params::bandId (0, "dynAtk"), 200.0f);
+            if (viaPreset) x->loadParametersFrom (old);
+            else { MemoryBlock mb; if (auto xml = old.createXml()) AudioProcessor::copyXmlToBinary (*xml, mb); x->setStateInformation (mb.getData(), (int) mb.getSize()); }
+            const auto s = x->bandSettings (0);
+            check (s.dynamic && ! s.dynAuto && std::abs (s.dynAttackMs - 3.0) < 0.05, viaPreset ? "old preset: dynamic band behaves as before" : "old project: dynamic band behaves as before", s.dynAttackMs, 3);
+        }
+    }
+
     std::puts ("-- state --");
     MemoryBlock state;
     p->getStateInformation (state);
@@ -563,6 +653,28 @@ int main (int argc, char** argv)
                     p->setParam (params::bandId (b, "dyn"), 0.0f);
                 }
                 pe->showSettings(); pump (20); pe->showSettings(); pump (20);   // closes the band popover
+                if (b < arc::kNumBands)
+                {   // a dynamic band in linear phase, with its More sheet open
+                    const auto was = p->bandSettings (b);
+                    for (auto* w : { "dyn", "dynAuto" }) p->setParam (params::bandId (b, w), 1.0f);
+                    p->setParam (params::bandId (b, "range"), -6.0f);
+                    p->setParam (params::id::phaseMode, 1.0f);
+                    pe->getDisplay().setSelected (b);
+                    for (int i = 0; i < 25; ++i) { run (*p, 0.03, pinkish); pump (25); }
+                    shot ("-dock-dynamic");
+                    std::function<bool (Component&)> clickMore = [&] (Component& c)
+                    {
+                        if (auto* btn = dynamic_cast<neon::IconButton*> (&c); btn != nullptr && btn->ic == neon::Icon::more) { btn->onClick(); return true; }
+                        for (auto* ch : c.getChildren()) if (clickMore (*ch)) return true;
+                        return false;
+                    };
+                    check (clickMore (*pe), "dynamics sheet opens", 1, 1);
+                    p->setParam (params::bandId (b, "dynAuto"), 0.0f);
+                    pump (250); shot ("-dynamics-sheet");
+                    pe->showSettings(); pump (20); pe->showSettings(); pump (20);
+                    p->setParam (params::id::phaseMode, 0.0f);
+                    p->setParam (params::bandId (b, "dyn"), was.dynamic ? 1.0f : 0.0f);
+                }
                 // a dropdown, drawn straight from the look-and-feel (menus are separate windows)
                 auto& lf = pe->getLookAndFeel();
                 const int n = (int) arc::kSlopes.size(), bw = 7, w = 170, hh = n * 30 + 2 * bw + 20;

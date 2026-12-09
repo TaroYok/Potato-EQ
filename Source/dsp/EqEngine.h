@@ -57,14 +57,12 @@ public:
         fs = sampleRate;
         smooth = 1.0 - std::exp (-kSub / (fs * 0.025));
         autoSmooth = 1.0 - std::exp (-kSub / (fs * 0.4));
-        envAtt = std::exp (-1.0 / (fs * 0.003));
-        envRel = std::exp (-1.0 / (fs * 0.120));
         reset();
     }
 
     void reset()
     {
-        for (auto& b : bands) { b.init = false; b.resetState(); b.env = 0; b.delta.store (0.0f); }
+        for (auto& b : bands) { b.init = false; b.resetState(); b.delta.store (0.0f); }
         for (auto& a : autoSt) for (auto& s : a) s.reset();
         for (auto& a : hpfSt) for (auto& s : a) s.reset();
         autoCur.fill (0.0);
@@ -138,13 +136,11 @@ private:
         bool init = false;
         double logF = 0, gain = 0, logQ = 0;
         SectionSet sec;
-        Section det;
         std::array<std::array<SectionState, kMaxSections>, 2> st;
-        std::array<SectionState, 2> detSt;
-        double env = 0;
+        BandDetector det;
         std::atomic<float> delta { 0.0f };
 
-        void resetState() { for (auto& c : st) for (auto& s : c) s.reset(); for (auto& s : detSt) s.reset(); }
+        void resetState() { for (auto& c : st) for (auto& s : c) s.reset(); det.reset(); }
     };
 
     void runBand (Band& b, double* a, double* c, int n)
@@ -154,7 +150,7 @@ private:
         if (structural)
         {
             b.logF = std::log (t.freq); b.gain = t.gainDb; b.logQ = std::log (t.q);
-            b.resetState(); b.env = 0; b.init = true;
+            b.resetState(); b.init = true;
         }
         else
         {
@@ -167,26 +163,9 @@ private:
 
         // dynamic EQ: listen to this band's region of the incoming signal
         double delta = 0.0;
-        if (t.dynamic && ! t.spectral && typeSupportsDynamic (t.type))   // spectral bands: dynamics run in SpectralDynamics
-        {
-            b.det = detectorSection (b.cur, fs);
-            double env = b.env;
-            const bool useSc = t.sidechain && scNow != nullptr;
-            for (int i = 0; i < n; ++i)
-            {
-                double x = 0.0;
-                if (useSc) x = std::abs (b.detSt[0].process (b.det, scNow[i]));
-                else
-                {
-                    if (a) x = std::max (x, std::abs (b.detSt[0].process (b.det, a[i])));
-                    if (c) x = std::max (x, std::abs (b.detSt[1].process (b.det, c[i])));
-                }
-                env = x > env ? envAtt * env + (1 - envAtt) * x : envRel * env + (1 - envRel) * x;
-            }
-            b.env = env;
-            delta = arc::dynamicDelta (20.0 * std::log10 (env + 1e-9), t.thresholdDb, t.rangeDb);
-        }
-        else b.env = 0;
+        if (t.isWholeBandDynamic())   // spectral bands: dynamics run in SpectralDynamics
+            delta = t.sidechain && scNow != nullptr ? b.det.process (b.cur, scNow, nullptr, n, fs) : b.det.process (b.cur, a, c, n, fs);
+        else b.det.reset();
         b.delta.store ((float) delta, std::memory_order_relaxed);
 
         b.sec = designBand (b.cur, b.gain * gainScale + delta, fs);
@@ -222,7 +201,7 @@ private:
         (void) any;
     }
 
-    double fs = 48000.0, smooth = 0.1, autoSmooth = 0.01, envAtt = 0.99, envRel = 0.999;
+    double fs = 48000.0, smooth = 0.1, autoSmooth = 0.01;
     double gainScale = 1.0;
     const double* scNow = nullptr;
     std::array<Band, kNumBands> bands;

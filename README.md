@@ -19,11 +19,15 @@ Every push to `main` also builds the plugin; those builds are under **Actions �
 ## Features
 
 **EQ**
-- 24 bands: Bell, Low/High Shelf, Low/High Cut, Notch, Band Pass, Tilt Shelf
+- 24 bands: Bell, Low/High Shelf, Low/High Cut, Notch, Band Pass, Tilt Shelf, Flat Tilt (a straight line), All Pass (phase only)
 - Cut slopes 6 – 96 dB/oct; shelves 6 or 12 dB/oct; resonant Q on cuts
 - Per-band stereo placement: Stereo, Left, Right, Mid, Side
-- **Dynamic EQ** per band (bell and shelves): threshold + range, ~2:1 action
-- **Zero Latency** (smooth, modulation-safe SVF filters) or **Linear Phase** (FIR, ~170 ms latency at 48 kHz)
+- **Dynamic EQ** per band (bell and shelves): threshold + range, ~2:1 action with a soft knee. **Auto** (under More, on for new bands)
+  makes threshold, attack and release follow the audio; switch it off to set them yourself. Works in both phase modes
+- **Solo**: hold the headphones button to hear only what a band works on (for cuts: what it removes); drag sideways to sweep
+- **Copy / paste bands**, also between Potato EQs: right-click the display, or a node's More menu
+- **Zero Latency** (smooth, modulation-safe SVF filters) or **Linear Phase** (FIR, ~170 ms latency at 48 kHz; dynamic bands add the spectral
+  resolution's 21 / 43 / 85 ms)
 - Gain scale (shrink/exaggerate every band at once), output gain, auto-gain
 - **Sidechain**: any dynamic band can listen to the plugin's sidechain input instead of its own track
   (duck the bass at 60 Hz when the kick hits, carve 2–4 kHz out of the beat only while the vocal sings)

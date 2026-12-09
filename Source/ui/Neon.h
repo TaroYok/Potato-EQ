@@ -69,7 +69,7 @@ void drawChevron (juce::Graphics&, juce::Point<float> centre, Colour);
 void drawNode (juce::Graphics&, juce::Point<float> c, int band, int number, bool selected, bool hover, bool bypassed, float scale = 1.0f);
 void drawKnobFace (juce::Graphics&, juce::Rectangle<float> box, float pos, bool fromCentre, Colour accent, bool enabled);
 juce::Path shapeGlyph (arc::BandType);           // 28 x 16 box
-enum class Icon { prev, next, save, copy, undo, redo, cog, search, star, dynamic, sidechain, spectral, power, trash, more, stereo, check, autoEq };
+enum class Icon { prev, next, save, copy, undo, redo, cog, search, star, dynamic, sidechain, spectral, power, trash, more, stereo, check, autoEq, solo };
 juce::Path icon (Icon);                          // 16 x 16 box, to be stroked (star and check too)
 void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float>, Colour, float stroke = 1.6f, bool filled = false);
 

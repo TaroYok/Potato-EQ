@@ -427,7 +427,7 @@ Point<float> EqDisplay::nodePosition (const arc::BandSettings& b) const
     const double fs = proc.getFs();
     const double scale = proc.apvts.getRawParameterValue (params::id::gainScale)->load() / 100.0;
     double y;
-    if (b.type == arc::BandType::TiltShelf) y = 0.0;
+    if (arc::typeIsTilt (b.type)) y = 0.0;
     else if (arc::typeHasGain (b.type)) y = b.gainDb * scale;
     else y = jlimit (-displayRange(), displayRange(), arc::designBand (b, 0, fs).magnitudeDb (b.freq, fs));
     return { xForFreq (b.freq), jlimit (plotArea().getY() + 4, plotArea().getBottom() - 4, yForGain (y)) };
@@ -692,7 +692,7 @@ void EqDisplay::paint (Graphics& g)
     {
         const auto& s = bands[(size_t) b];
         if (! s.active()) continue;
-        const double dyn = linear ? 0.0 : proc.dynamicDelta (b);
+        const double dyn = proc.dynamicDelta (b);
         const auto& curve = bandCurve (b, s, s.gainDb * scale + dyn, cols);
         for (int i = 0; i < cols; ++i) total[(size_t) i] += curve[(size_t) i];
         // calm display: only the band you're working on shows its own shape
@@ -776,7 +776,7 @@ void EqDisplay::paint (Graphics& g)
         if (! s.used) continue;
         const auto pos = nodePosition (s);
         const auto c = neon::bandColour (b);
-        if (s.dynamic && arc::typeSupportsDynamic (s.type) && (! linear || s.isSpectral()))
+        if (s.dynamic && arc::typeSupportsDynamic (s.type))
         {   // line + ring show where the dynamic range can take the band
             g.setColour (c.withAlpha (0.35f));
             const float yr = yForGain (s.gainDb * scale + s.rangeDb);
@@ -849,8 +849,8 @@ void EqDisplay::paint (Graphics& g)
         g.setColour (neon::text); g.drawText (message, box, Justification::centred);
     }
     String status;
-    if (linear) status << "Linear phase  (latency " << roundToInt (1000.0 * proc.getLatencySamples() / jmax (1.0, fs)) << " ms, dynamic bands act static)    ";
-    if (proc.spectralActive())
+    if (linear) status << "Linear phase  (latency " << roundToInt (1000.0 * proc.getLatencySamples() / jmax (1.0, fs)) << " ms)    ";
+    else if (proc.spectralActive())
         status << "Spectral  (latency " << roundToInt (1000.0 * proc.spectralDynamics().latency() / jmax (1.0, fs)) << " ms)    ";
     if (setting (ana::freeze, 0) != 0) status << "ANALYZER FROZEN";
     if (status.isNotEmpty())
@@ -981,6 +981,9 @@ int EqDisplay::addBand (arc::BandType t, double f, double gainDb, double q)
     proc.setParam (params::bandId (b, "place"), 0.0f);
     proc.setParam (params::bandId (b, "dyn"), 0.0f);
     proc.setParam (params::bandId (b, "spec"), 0.0f);
+    proc.setParam (params::bandId (b, "dynAuto"), 1.0f);   // a new band needs no threshold hunting once it's made dynamic
+    proc.setParam (params::bandId (b, "dynAtk"), 3.0f);
+    proc.setParam (params::bandId (b, "dynRel"), 120.0f);
     proc.setParam (params::bandId (b, "bypass"), 0.0f);
     proc.setParam (params::bandId (b, "used"), 1.0f);
     bands[(size_t) b] = proc.bandSettings (b);
@@ -1084,6 +1087,22 @@ void EqDisplay::mouseDown (const MouseEvent& e)
         });
         return;
     }
+    if (h < 0 && e.mods.isPopupMenu())
+    {
+        PopupMenu m;
+        m.addItem (1, "Copy all bands", std::any_of (bands.begin(), bands.end(), [] (const arc::BandSettings& s) { return s.used; }));
+        m.addItem (2, "Paste bands", PotatoEQProcessor::canPaste (SystemClipboard::getTextFromClipboard()));
+        SafePointer<EqDisplay> safe (this);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe] (int r)
+        {
+            if (safe == nullptr || r == 0) return;
+            if (r == 1) { SystemClipboard::copyTextToClipboard (safe->proc.copyBands()); return; }
+            safe->proc.undo.beginNewTransaction();
+            const int n = safe->proc.pasteBands (SystemClipboard::getTextFromClipboard());
+            safe->showMessage (n > 0 ? "Pasted " + String (n) + (n == 1 ? " band" : " bands") : String ("Nothing pasted: all 24 bands are in use"));
+        });
+        return;
+    }
     if (h < 0 && ! hoverPeak.valid && e.mods.isLeftButtonDown() && e.getNumberOfClicks() == 1) setSelected (-1);   // click empty space: close the band panel
     if (h < 0 && hoverPeak.valid && e.mods.isLeftButtonDown() && ! e.mods.isAltDown())
     {   // spectrum grab: new narrow bell on the peak, drag up/down to set its gain
@@ -1118,7 +1137,7 @@ void EqDisplay::mouseDrag (const MouseEvent& e)
         const double scale = jmax (0.01f, proc.apvts.getRawParameterValue (params::id::gainScale)->load() / 100.0f);
         const double dbPerPx = displayRange() / (plotArea().getHeight() * 0.46);
         double g = dragStartGain - delta.y * dbPerPx / scale;
-        if (s.type == arc::BandType::TiltShelf) g = dragStartGain - delta.y * 0.1;
+        if (arc::typeIsTilt (s.type)) g = dragStartGain - delta.y * 0.1;
         setParamPlain (dragging, "gain", (float) jlimit (-30.0, 30.0, g));
     }
     bands[(size_t) dragging] = proc.bandSettings (dragging);
