@@ -6,6 +6,7 @@ using namespace juce;
 
 static constexpr double kLoHz = 20.0, kHiHz = 20000.0;
 static constexpr int kColStep = 2;
+static constexpr uint32 kGrabRestMs = 2000;   // how long the mouse rests on a peak before spectrum grab starts
 
 EqDisplay::EqDisplay (PotatoEQProcessor& p) : proc (p)
 {
@@ -117,7 +118,7 @@ void EqDisplay::pullSpectrum (SampleFifo& fifo, Spectrum& s, bool analyse)
 void EqDisplay::timerCallback()
 {
     const int mode = (int) proc.apvts.getRawParameterValue (params::id::analyzer)->load();
-    const bool frozen = setting (ana::freeze, 0) != 0 || grabbing;
+    const bool frozen = setting (ana::freeze, 0) != 0 || grabbing || grabMode;
     const int wantOrder = 11 + jlimit (0, 3, setting (ana::resolution, 2));
     if (wantOrder != fftOrder) fftOrder = wantOrder;
     pullSpectrum (proc.preFifo, pre, ! frozen && (mode == 1 || mode == 3));
@@ -152,7 +153,13 @@ void EqDisplay::timerCallback()
         }
     }
     updateCollisions();
-    if (mouseInside && dragging < 0 && hovered < 0) findPeakNear (mousePos);
+    if (mouseInside && dragging < 0 && ! grabMode && Time::getMillisecondCounter() - restSince > kGrabRestMs
+        && hovered < 0 && ! pull.valid && ! newBandAt (mousePos).onCurve)
+    {
+        findPeakNear (mousePos);
+        if (hoverPeak.valid && std::abs (hoverPeak.pt.y - mousePos.y) < 25.0f) { grabMode = true; updateHover(); }
+        else hoverPeak = {};
+    }
     repaint();
 }
 
@@ -769,6 +776,37 @@ void EqDisplay::paint (Graphics& g)
         }
     }
 
+    totalCurve = total;
+
+    // what a click would add here (dashed while a band is selected: then a click deselects first)
+    if (const auto nb = newBandAt (mousePos); nb.valid && ! nb.onCurve && mouseInside && dragging < 0 && hovered < 0 && ! grabMode && proc.bandToFill() >= 0)
+    {
+        arc::BandSettings s;
+        s.type = nb.type; s.freq = nb.freq; s.q = nb.q; s.slope = 24;
+        const auto set = arc::designBand (s, nb.gain * scale, fs);
+        Path p;
+        for (int i = 0; i < cols; ++i)
+        {
+            const float x = a.getX() + (float) i * 3, y = jlimit (a.getY() - 2, a.getBottom() + 2, yForGain (set.magnitudeDb (freqForX (x), fs)));
+            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+        }
+        const auto c = neon::bandColour (proc.bandToFill());
+        g.setColour (c.withAlpha (0.6f));
+        if (hasSelection())
+        {
+            Path dashed;
+            const float dashes[] = { 5.0f, 5.0f };
+            PathStrokeType (1.3f).createDashedStroke (dashed, p, dashes, 2);
+            g.fillPath (dashed);
+        }
+        else
+        {
+            g.strokePath (p, PathStrokeType (1.3f));
+            p.lineTo (a.getRight(), yForGain (0)); p.lineTo (a.getX(), yForGain (0)); p.closeSubPath();
+            g.setColour (c.withAlpha (0.08f)); g.fillPath (p);
+        }
+    }
+
     // nodes: glass beads
     for (int b = 0; b < arc::kNumBands; ++b)
     {
@@ -808,7 +846,15 @@ void EqDisplay::paint (Graphics& g)
 
     // band readout
     const int show = dragging >= 0 ? dragging : (hovered >= 0 ? hovered : selected);
-    if (show >= 0 && bands[(size_t) show].used)
+    const auto onCurve = newBandAt (mousePos);
+    if (onCurve.onCurve && mouseInside && dragging < 0 && hovered < 0 && ! grabMode && proc.bandToFill() >= 0)
+    {   // the curve itself can be pulled
+        const auto c = neon::bandColour (proc.bandToFill());
+        const Point<float> at (mousePos.x, yForGain (totalCurve[(size_t) ((mousePos.x - a.getX()) / 3)]));
+        g.setColour (c); g.fillEllipse (Rectangle<float> (8, 8).withCentre (at));
+        tag (at, theme::freqText (onCurve.freq), c, "drag: " + String (arc::bandTypeName (onCurve.type)));
+    }
+    else if (show >= 0 && bands[(size_t) show].used && ! hoverPeak.valid)
     {   // exact frequency and gain (or slope, for cuts) right on the node
         const auto& s = bands[(size_t) show];
         String t2;
@@ -853,6 +899,7 @@ void EqDisplay::paint (Graphics& g)
     else if (proc.spectralActive())
         status << "Spectral  (latency " << roundToInt (1000.0 * proc.spectralDynamics().latency() / jmax (1.0, fs)) << " ms)    ";
     if (setting (ana::freeze, 0) != 0) status << "ANALYZER FROZEN";
+    else if (grabMode) status << "SPECTRUM GRAB";
     if (status.isNotEmpty())
     {
         g.setColour (neon::textDim); g.setFont (neon::font (11.0f));
@@ -1041,36 +1088,84 @@ void EqDisplay::showBandMenu (int b)
     });
 }
 
+EqDisplay::NewBand EqDisplay::newBandAt (Point<float> pt) const
+{
+    NewBand n;
+    const auto a = plotArea();
+    if (! a.contains (pt)) return n;
+    n.valid = true;
+    n.freq = jlimit (kLoHz, kHiHz, freqForX (pt.x));
+    const size_t col = (size_t) ((pt.x - a.getX()) / 3);
+    if (col < totalCurve.size() && std::abs (jlimit (a.getY(), a.getBottom(), yForGain (totalCurve[col])) - pt.y) < 7.0f)
+    {   // on the curve: pull a bell out of it, or a shelf at either end
+        n.onCurve = true;
+        if (n.freq < 40.0) n.type = arc::BandType::LowShelf;
+        else if (n.freq > 10000.0) n.type = arc::BandType::HighShelf;
+        if (n.type != arc::BandType::Bell) n.q = 0.7071;
+        return n;
+    }
+    if (n.freq < 30.0)         { n.type = arc::BandType::LowCut;  n.q = 0.7071; }
+    else if (n.freq > 14000.0) { n.type = arc::BandType::HighCut; n.q = 0.7071; }
+    else if (pt.y > a.getBottom() - a.getHeight() * 0.08f) { n.type = arc::BandType::Notch; n.q = 4.0; }
+    else
+    {
+        const double scale = jmax (0.01f, proc.apvts.getRawParameterValue (params::id::gainScale)->load() / 100.0f);
+        n.gain = jlimit (-30.0, 30.0, gainForY (pt.y) / scale);
+    }
+    return n;
+}
+
+int EqDisplay::createBand (const NewBand& n, ModifierKeys mods)
+{
+    const int b = addBand (n.type, n.freq, n.gain, n.q);
+    if (b < 0) { showMessage ("All 24 bands are in use"); return -1; }
+    if (mods.isAltDown() && arc::typeSupportsDynamic (n.type))
+    {
+        proc.setParam (params::bandId (b, "dyn"), 1.0f);
+        proc.setParam (params::bandId (b, "range"), -6.0f);
+        if (mods.isShiftDown())
+        {
+            proc.setParam (params::bandId (b, "spec"), 1.0f);
+            proc.setParam (params::bandId (b, "specAuto"), 1.0f);
+            proc.setParam (params::bandId (b, "specTilt"), 1.0f);
+            showMessage ("Spectral band: only the frequencies that stick out get turned down");
+        }
+        else showMessage ("Dynamic band: moves only when this area gets loud");
+        bands[(size_t) b] = proc.bandSettings (b);
+    }
+    justCreated = b;
+    placing = true;
+    return b;
+}
+
+void EqDisplay::updateHover()
+{
+    hovered = hitNode (mousePos);
+    if (grabMode)
+    {
+        findPeakNear (mousePos);
+        if (! hoverPeak.valid) grabMode = false;   // moved away from the peaks
+    }
+    setMouseCursor (hovered >= 0 || hoverPeak.valid ? MouseCursor::DraggingHandCursor
+                    : newBandAt (mousePos).onCurve ? MouseCursor::UpDownResizeCursor : MouseCursor::CrosshairCursor);
+}
+
 void EqDisplay::mouseMove (const MouseEvent& e)
 {
-    mousePos = e.position; mouseInside = true;
-    const int h = hitNode (e.position);
-    if (h != hovered) hovered = h;
-    if (h < 0) findPeakNear (e.position); else hoverPeak = {};
-    setMouseCursor (h >= 0 || hoverPeak.valid ? MouseCursor::DraggingHandCursor : MouseCursor::CrosshairCursor);
+    mousePos = e.position;
+    if (! mouseInside || mousePos.getDistanceFrom (restPos) > 4.0f) { restPos = mousePos; restSince = Time::getMillisecondCounter(); }
+    mouseInside = true;
+    updateHover();
     repaint();
 }
-void EqDisplay::mouseExit (const MouseEvent&) { hovered = -1; mouseInside = false; hoverPeak = {}; repaint(); }
+void EqDisplay::mouseExit (const MouseEvent&) { hovered = -1; mouseInside = false; hoverPeak = {}; grabMode = false; repaint(); }
 
 void EqDisplay::mouseDown (const MouseEvent& e)
 {
     int h = hitNode (e.position);
-    if (h < 0 && e.mods.isLeftButtonDown() && e.mods.isAltDown() && e.mods.isShiftDown() && plotArea().contains (e.position))
-    {   // Alt+Shift+click: new spectral band (tames whatever pokes out around here)
-        const double f = jlimit (30.0, 16000.0, freqForX (e.position.x));
-        const int b = addBand (arc::BandType::Bell, f, 0.0, 1.0);
-        if (b >= 0)
-        {
-            proc.setParam (params::bandId (b, "dyn"), 1.0f);
-            proc.setParam (params::bandId (b, "spec"), 1.0f);
-            proc.setParam (params::bandId (b, "specAuto"), 1.0f);
-            proc.setParam (params::bandId (b, "specTilt"), 1.0f);
-            proc.setParam (params::bandId (b, "range"), -6.0f);
-            bands[(size_t) b] = proc.bandSettings (b);
-            showMessage ("Spectral band: only the frequencies that stick out get turned down");
-        }
-        return;
-    }
+    restSince = Time::getMillisecondCounter();
+    pull = {};
+    if (e.getNumberOfClicks() < 2) justCreated = -1;
     if (h < 0 && e.mods.isPopupMenu() && regionAt (e.position.x) >= 0)
     {
         const int ri = regionAt (e.position.x);
@@ -1103,20 +1198,36 @@ void EqDisplay::mouseDown (const MouseEvent& e)
         });
         return;
     }
-    if (h < 0 && ! hoverPeak.valid && e.mods.isLeftButtonDown() && e.getNumberOfClicks() == 1) setSelected (-1);   // click empty space: close the band panel
-    if (h < 0 && hoverPeak.valid && e.mods.isLeftButtonDown() && ! e.mods.isAltDown())
-    {   // spectrum grab: new narrow bell on the peak, drag up/down to set its gain
-        h = addBand (arc::BandType::Bell, hoverPeak.freq, 0.0, 4.0);
-        if (h < 0) return;
-        grabbing = true;
+    if (h < 0)
+    {
+        if (! e.mods.isLeftButtonDown() || justCreated >= 0) return;   // second half of a double-click: the first one added the band
+        auto n = newBandAt (e.position);
+        if (grabMode && hoverPeak.valid)
+        {   // spectrum grab: new narrow bell on the peak, drag up/down to set its gain
+            n = {}; n.freq = hoverPeak.freq; n.q = 4.0;
+            h = createBand (n, {});
+            grabbing = h >= 0; grabMode = false;
+        }
+        else if (! n.valid) setSelected (-1);
+        else if (hasSelection() && ! e.mods.isCommandDown())
+        {   // with a band selected a click only deselects (the next one adds), but the curve can still be pulled
+            if (n.onCurve) { pull = n; dragStart = e.position; } else setSelected (-1);
+        }
+        else h = createBand (n, e.mods);
+        if (h >= 0) beginDrag (h, e.position);
+        return;
     }
-    if (h < 0) return;
     setSelected (h);
     if (e.mods.isAltDown() || e.mods.isMiddleButtonDown()) { deleteBand (h); return; }
     if (e.mods.isPopupMenu()) { if (onBandMenu) onBandMenu (h, nodePosition (bands[(size_t) h])); else showBandMenu (h); return; }
+    beginDrag (h, e.position);
+}
+
+void EqDisplay::beginDrag (int h, Point<float> from)
+{
     dragging = h;
     hoverPeak = {};
-    dragStart = e.position;
+    dragStart = from;
     dragStartFreq = bands[(size_t) h].freq;
     dragStartGain = bands[(size_t) h].gainDb;
     for (auto* w : { "freq", "gain" }) if (auto* p = proc.apvts.getParameter (params::bandId (h, w))) p->beginChangeGesture();
@@ -1124,12 +1235,19 @@ void EqDisplay::mouseDown (const MouseEvent& e)
 
 void EqDisplay::mouseDrag (const MouseEvent& e)
 {
+    mousePos = e.position;
+    if (pull.valid && e.position.getDistanceFrom (dragStart) >= 3.0f)
+    {
+        const int b = createBand (pull, e.mods);
+        pull = {};
+        if (b >= 0) beginDrag (b, dragStart);
+    }
     if (dragging < 0) return;
     const auto& s = bands[(size_t) dragging];
     const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
     const auto delta = (e.position - dragStart) * fine;
     // relative moves: the node never jumps to the cursor
-    const bool freqOnly = e.mods.isCommandDown() && ! grabbing;
+    const bool freqOnly = e.mods.isCommandDown() && ! placing;   // Ctrl also adds a band, which then moves freely
     if (! grabbing || std::abs (delta.x) > 6.0f)
         setParamPlain (dragging, "freq", (float) jlimit (10.0, 30000.0, freqForX (xForFreq (dragStartFreq) + delta.x)));
     if (arc::typeHasGain (s.type) && ! freqOnly)
@@ -1148,20 +1266,19 @@ void EqDisplay::mouseUp (const MouseEvent&)
 {
     if (dragging >= 0)
         for (auto* w : { "freq", "gain" }) if (auto* p = proc.apvts.getParameter (params::bandId (dragging, w))) p->endChangeGesture();
+    if (pull.valid) setSelected (-1);   // the curve was clicked, not pulled
+    pull = {};
     dragging = -1;
-    grabbing = false;
+    grabbing = placing = false;
+    restSince = Time::getMillisecondCounter();
+    updateHover();
 }
 
 void EqDisplay::mouseDoubleClick (const MouseEvent& e)
 {
     const int h = hitNode (e.position);
-    if (h >= 0) { proc.setParam (params::bandId (h, "bypass"), bands[(size_t) h].bypass ? 0.0f : 1.0f); return; }
-    if (! plotArea().contains (e.position)) return;
-    const double f = freqForX (e.position.x);
-    const double scale = jmax (0.01f, proc.apvts.getRawParameterValue (params::id::gainScale)->load() / 100.0f);
-    if (f < 30) addBand (arc::BandType::LowCut, f, 0, 0.7071);
-    else if (f > 16000) addBand (arc::BandType::HighCut, f, 0, 0.7071);
-    else addBand (arc::BandType::Bell, f, gainForY (e.position.y) / scale, 1.0);
+    // on empty space the clicks themselves already added the band (see mouseDown)
+    if (h >= 0 && justCreated < 0) proc.setParam (params::bandId (h, "bypass"), bands[(size_t) h].bypass ? 0.0f : 1.0f);
 }
 
 void EqDisplay::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)

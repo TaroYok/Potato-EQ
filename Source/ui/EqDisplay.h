@@ -28,6 +28,7 @@ public:
     void makeRoom (int regionIndex, bool spectral);    // adds a cut on this track where it clashes
 
     int getSelected() const { return selected; }
+    bool grabActive() const { return grabMode; }
     void setSelected (int b);
     void clearPeakHold();
     bool isDragging() const { return dragging >= 0; }
@@ -47,6 +48,14 @@ private:
         double binHz = 1.0;
     };
     struct Peak { bool valid = false; double freq = 0, db = 0; juce::Point<float> pt; };
+
+    // The band a click would add here: the preview draws exactly this, and the click creates exactly this.
+    struct NewBand { bool valid = false, onCurve = false; arc::BandType type = arc::BandType::Bell; double freq = 1000, gain = 0, q = 1; };
+    NewBand newBandAt (juce::Point<float>) const;
+    int createBand (const NewBand&, juce::ModifierKeys);   // Alt: dynamic, Alt+Shift: spectral
+    void beginDrag (int b, juce::Point<float> from);
+    void updateHover();
+    bool hasSelection() const { return selected >= 0 && proc.bandSettings (selected).used; }
 
     void timerCallback() override;
     void pullSpectrum (SampleFifo&, Spectrum&, bool analyse);
@@ -71,6 +80,13 @@ private:
     PotatoEQProcessor& proc;
     int selected = -1, hovered = -1, dragging = -1;
     bool grabbing = false;               // dragging a band created from a spectrum peak
+    bool placing = false;                // dragging a band that was just added
+    int justCreated = -1;                // band added by the first click, so a double-click doesn't add or bypass one too
+    NewBand pull;                        // pressed on the curve while a band is selected: becomes a band once dragged
+    std::vector<double> totalCurve;      // the white curve as last drawn, one value per 3 px
+    bool grabMode = false;               // spectrum grab: starts after the mouse rests on a peak
+    juce::Point<float> restPos;
+    juce::uint32 restSince = 0;
     juce::Point<float> dragStart, mousePos;
     bool mouseInside = false;
     double dragStartFreq = 0, dragStartGain = 0;

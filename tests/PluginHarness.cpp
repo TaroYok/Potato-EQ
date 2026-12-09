@@ -743,19 +743,20 @@ int main (int argc, char** argv)
                                Time::getCurrentTime(), down, Time::getCurrentTime(), 1, dragged);
         };
         int grabbed = -1;
-        for (int y = 30; y < disp->getHeight() - 30 && grabbed < 0; y += 8)
-        {
-            for (float x = 380; x < 560 && grabbed < 0; x += 4)
+        {   // rest on the peak until grab starts (the peak's height isn't known here, so try a few)
+            const auto ar = disp->plotArea();
+            const float x440 = ar.getX() + ar.getWidth() * (float) (std::log (440.0 / 20.0) / std::log (1000.0));
+            for (float y = ar.getY() + 20; y < ar.getBottom() - 20 && ! disp->grabActive(); y += 40)
             {
-                const Point<float> pt (x, (float) y);
-                disp->mouseMove (ev (pt, pt, false));
-                disp->mouseDown (ev (pt, pt, false));
+                disp->mouseMove (ev ({ x440, y }, { x440, y }, false));
+                if (y < ar.getY() + 30) { pump (300); check (! disp->grabActive(), "grab doesn't start while the mouse is just passing", 0, 0); }
+                pump (2200);
+                if (! disp->grabActive()) continue;
+                disp->mouseDown (ev ({ x440, y }, { x440, y }, false));
                 for (int b = 0; b < arc::kNumBands; ++b) if (p->bandSettings (b).used) grabbed = b;
-                if (grabbed >= 0)
-                {
-                    disp->mouseDrag (ev (pt.translated (0, -60), pt, true));
-                    disp->mouseUp (ev (pt.translated (0, -60), pt, true));
-                }
+                disp->mouseDrag (ev ({ x440, y - 60 }, { x440, y }, true));
+                disp->mouseUp (ev ({ x440, y - 60 }, { x440, y }, true));
+                break;
             }
         }
         check (grabbed >= 0, "spectrum grab created a band from the peak", grabbed >= 0, 1);
@@ -764,6 +765,61 @@ int main (int argc, char** argv)
             const auto gb = p->bandSettings (grabbed);
             check (std::abs (12.0 * std::log2 (gb.freq / 440.0)) < 1.0, "grabbed band sits on the 440 Hz tone (" + theme::noteName (gb.freq) + ")", gb.freq, 440);
             check (gb.gainDb > 2.0, "dragging up boosted it", gb.gainDb, 6);
+        }
+        {   // adding bands: what you get depends on where you click, and on whether a band is selected
+            const auto ar = disp->plotArea();
+            auto xAt = [&] (double hz) { return ar.getX() + ar.getWidth() * (float) (std::log (hz / 20.0) / std::log (1000.0)); };
+            const int left = ModifierKeys::leftButtonModifier;
+            auto mev = [&] (Point<float> pt, int mods, int clicks, Point<float> down) { return MouseEvent (src, pt, ModifierKeys (mods), 1.0f, 0, 0, 0, 0, disp, disp, Time::getCurrentTime(), down, Time::getCurrentTime(), clicks, pt != down); };
+            auto used = [&] { int n = 0; for (int b = 0; b < arc::kNumBands; ++b) n += p->bandSettings (b).used ? 1 : 0; return n; };
+            auto clear = [&] { for (int b = 0; b < arc::kNumBands; ++b) p->setParam (params::bandId (b, "used"), 0.0f); disp->setSelected (-1); pump (120); ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f); };
+            auto click = [&] (Point<float> pt, int mods = 0, int clicks = 1)
+            {
+                disp->mouseMove (mev (pt, mods, 0, pt));
+                disp->mouseDown (mev (pt, left | mods, clicks, pt)); disp->mouseUp (mev (pt, left | mods, clicks, pt));
+                if (clicks == 2) disp->mouseDoubleClick (mev (pt, left | mods, 2, pt));
+            };
+            auto shape = [&] { return used() == 1 ? (int) p->bandSettings (0).type : -1; };
+            const float high = ar.getCentreY() - ar.getHeight() * 0.23f;   // +half the display range
+            clear(); click ({ xAt (1000), high });
+            check (shape() == (int) arc::BandType::Bell && std::abs (p->bandSettings (0).freq - 1000) < 10 && std::abs (p->bandSettings (0).gainDb - 6) < 0.2 && disp->getSelected() == 0,
+                   "one click adds and selects a bell right there", p->bandSettings (0).gainDb, 6);
+            click ({ xAt (200), high });
+            check (used() == 1 && disp->getSelected() == -1, "with a band selected, a click only deselects", used(), 1);
+            disp->setSelected (0); click ({ xAt (200), high }); click ({ xAt (200), high }, 0, 2);
+            check (used() == 2 && ! p->bandSettings (1).bypass, "with a band selected, a double-click adds one", used(), 2);
+            click ({ xAt (5000), high }, ModifierKeys::commandModifier);
+            check (used() == 3, "with a band selected, Ctrl-click adds one", used(), 3);
+            for (double hz : { 1000.0, 24.0 })
+            {
+                clear(); click ({ xAt (hz), high }); click ({ xAt (hz), high }, 0, 2);
+                check (used() == 1 && ! p->bandSettings (0).bypass, "double-click with nothing selected adds exactly one, switched on", used(), 1);
+            }
+            clear(); click ({ xAt (24), high });    check (shape() == (int) arc::BandType::LowCut, "far left: low cut", shape(), 3);
+            clear(); click ({ xAt (17000), high }); check (shape() == (int) arc::BandType::HighCut, "far right: high cut", shape(), 4);
+            clear(); click ({ xAt (1000), ar.getBottom() - 5 }); check (shape() == (int) arc::BandType::Notch, "along the bottom: notch", shape(), 5);
+            clear(); click ({ xAt (1000), high }, ModifierKeys::altModifier);
+            check (used() == 1 && p->bandSettings (0).isWholeBandDynamic(), "Alt-click: dynamic band", used(), 1);
+            const std::pair<double, arc::BandType> pulls[] = { { 30, arc::BandType::LowShelf }, { 1000, arc::BandType::Bell }, { 14000, arc::BandType::HighShelf } };
+            for (auto& [hz, want] : pulls)
+            {
+                clear();
+                const Point<float> from (xAt (hz), ar.getCentreY()), to = from.translated (0, -ar.getHeight() * 0.23f);
+                disp->mouseMove (mev (from, 0, 0, from)); disp->mouseDown (mev (from, left, 1, from)); disp->mouseDrag (mev (to, left, 1, from)); disp->mouseUp (mev (to, left, 1, from));
+                check (shape() == (int) want && std::abs (p->bandSettings (0).gainDb - 6) < 0.3, "pull the curve at " + String (hz) + " Hz: " + arc::bandTypeName (want), p->bandSettings (0).gainDb, 6);
+            }
+            {   // the curve can be pulled while a band is selected; just clicking it deselects
+                clear(); click ({ xAt (8000), high }); ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                const Point<float> from (xAt (60), ar.getCentreY()), to = from.translated (0, 50);
+                disp->mouseDown (mev (from, left, 1, from)); disp->mouseDrag (mev (to, left, 1, from)); disp->mouseUp (mev (to, left, 1, from));
+                check (used() == 2 && p->bandSettings (1).gainDb < -2, "curve pulled down with another band selected", p->bandSettings (1).gainDb, -4);
+            }
+            // previews
+            clear(); click ({ xAt (200), high });
+            disp->mouseMove (mev ({ xAt (3000), high }, 0, 0, { xAt (3000), high })); pump (60); shot ("-add-selected");
+            disp->setSelected (-1); pump (60); shot ("-add-preview");
+            disp->mouseMove (mev ({ xAt (3000), ar.getCentreY() }, 0, 0, { xAt (3000), ar.getCentreY() })); pump (60); shot ("-add-curve");
+            clear();
         }
         {   // Alt+Shift+click makes a spectral band; screenshot it working on a ringing signal
             for (int b = 0; b < arc::kNumBands; ++b) p->setParam (params::bandId (b, "used"), 0.0f);

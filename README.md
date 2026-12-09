@@ -31,11 +31,15 @@ Every push to `main` also builds the plugin; those builds are under **Actions â†
 - Gain scale (shrink/exaggerate every band at once), output gain, auto-gain
 - **Sidechain**: any dynamic band can listen to the plugin's sidechain input instead of its own track
   (duck the bass at 60 Hz when the kick hits, carve 2â€“4 kHz out of the beat only while the vocal sings)
-- Drag nodes to move, scroll for Q, double-click to add or bypass, right-click for options, Alt-click to delete.
+- **Adding bands**: hover to see a faint preview, click to add exactly that band (keep holding to place it). Where you click picks the
+  shape: far left = low cut, far right = high cut, along the bottom = notch, anywhere else = bell. Or **pull the white curve** up or
+  down: a bell, or a shelf at either end. Alt = dynamic band, Alt+Shift = spectral band.
+  While a band is selected the preview is dashed and a click only deselects; double-click, Ctrl/Cmd-click or pull the curve to add
+- Drag nodes to move, scroll for Q, double-click a node to bypass, right-click for options, Alt-click to delete.
   Shift = fine adjust, Ctrl/Cmd = frequency only.
 
 **Spectral dynamics** (like Pro-Q 4's Spectral mode)
-- Turn **Spectral** on for a dynamic bell or shelf (band panel, right-click "Make spectral", or **Alt+Shift+click** in the display):
+- Turn **Spectral** on for a dynamic bell or shelf (band panel, right-click "Make spectral", or **Alt+Shift** while adding a band):
   instead of moving the whole band, only the frequencies *inside* it that poke above the threshold are pulled down
   (or pushed up with a positive range). Tames a harsh vocal or a ringing guitar without dulling everything around it
 - **Auto** (default): threshold, attack and release follow the audio; the band reacts to frequencies that stick out
@@ -59,7 +63,7 @@ Every push to `main` also builds the plugin; those builds are under **Actions â†
 
 **Analyzer**
 - Pre/post spectrum, resolution (2kâ€“16k FFT), speed, tilt (0 / 3 / 4.5 / 6 dB/oct), 60â€“120 dB range
-- **Spectrum grab**: hover a peak in the analyzer, then drag it up or down to create a band right on it
+- **Spectrum grab**: rest the mouse on a peak for 2 seconds (the analyzer freezes), then drag it up or down to create a band right on it
 - Freeze and peak hold
 - Sidechain spectrum overlay with **collision highlighting**: red shows where this track and the sidechained track are both strong
 - Note names everywhere (hover readout, band readouts, "snap band to nearest note"), handy for tuning 808s and kicks
