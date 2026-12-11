@@ -215,6 +215,9 @@ void PotatoEQEditor::timerCallback()
     if (std::abs (light - before) > 0.0005f || brChanged) glass.repaint();
     else if (std::abs (pump - lastPump) > 0.01f && light > 0.001f) repaintFrame();
     if (std::abs (pump - lastPump) > 0.01f) lastPump = pump;
+
+    const float glow = light * (0.55f + 0.45f * pump);
+    if (std::abs (glow - header.glow) > 0.01f) { header.glow = glow; header.repaint(); }
 }
 
 // ---------------------------------------------------------------- popovers

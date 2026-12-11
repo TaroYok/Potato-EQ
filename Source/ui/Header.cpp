@@ -217,32 +217,35 @@ void HeaderBar::timerCallback()
 
 void HeaderBar::paint (Graphics& g)
 {
-    // Embossed brushed-metal wordmark: dark drop below, light lip above, chrome gradient face.
+    // Same logo as Spud Sampler: brushed metal letters pressed into the glass (shadow on the upper lip,
+    // light catching the lower one), with the neon tube's violet reflected along the bottom of the metal.
     GlyphArrangement ga;
-    ga.addFittedText (neon::font (25.0f, true), "Potato EQ", 102.0f, 0.0f, 300.0f, (float) getHeight(), Justification::centredLeft, 1);
-    Path p; ga.createPath (p);
-    const auto b = p.getBounds();
-
-    // depth: a stack of dark copies below/right, then a bright lip above/left
-    for (float d = 3.0f; d >= 1.0f; d -= 1.0f)
-    {
-        g.setColour (Colours::black.withAlpha (0.30f + 0.15f * (3.0f - d)));
-        g.fillPath (p, AffineTransform::translation (d * 0.4f, d));
-    }
-    g.setColour (Colours::white.withAlpha (0.55f));
-    g.fillPath (p, AffineTransform::translation (-0.4f, -1.0f));
-
-    ColourGradient metal (Colour (0xffffffff), 0.0f, b.getY(), Colour (0xffe9dcff), 0.0f, b.getBottom(), false);
-    metal.addColour (0.30, Colour (0xffd9d6e4));
-    metal.addColour (0.52, Colour (0xff8a8499));
-    metal.addColour (0.54, Colour (0xff4a4458));   // hard horizon of the chrome
-    metal.addColour (0.70, Colour (0xff9b8cbf));
-    metal.addColour (0.88, Colour (0xffc9a6ff));   // neon violet reflected in the lower half
+    ga.addLineOfText (neon::font (27.0f, true), "Potato EQ", 104.0f, getHeight() * 0.5f + 10.0f);
+    Path logo;
+    ga.createPath (logo);
+    const auto b = logo.getBounds();
+    g.setColour (Colours::black.withAlpha (0.28f));                       // the recess cut into the glass
+    g.strokePath (logo, PathStrokeType (4.0f, PathStrokeType::curved, PathStrokeType::rounded));
+    g.setColour (Colours::white.withAlpha (0.30f));                       // lower lip catches the light
+    g.fillPath (logo, AffineTransform::translation (0.6f, 1.8f));
+    g.setColour (Colours::black.withAlpha (0.85f));                       // upper lip in shadow
+    g.fillPath (logo, AffineTransform::translation (-0.4f, -1.5f));
+    ColourGradient metal (Colour (0xfff7f5ff), 0, b.getY(), Colour (0xff5d5870).interpolatedWith (neon::violet, 0.55f * glow), 0, b.getBottom(), false);
+    metal.addColour (0.42, Colour (0xffc9c4d8));
+    metal.addColour (0.50, Colour (0xff77728a));                         // the horizon line of polished metal
+    metal.addColour (0.58, Colour (0xffdcd6ea).interpolatedWith (neon::core, 0.25f * glow));
     g.setGradientFill (metal);
-    g.fillPath (p);
-
-    g.setColour (Colours::black.withAlpha (0.55f));
-    g.strokePath (p, PathStrokeType (0.7f));
+    g.fillPath (logo);
+    {   // fine brushed grain across the letters
+        Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (logo);
+        g.setColour (Colours::white.withAlpha (0.07f));
+        for (float y = b.getY(); y < b.getBottom(); y += 1.5f) g.drawHorizontalLine ((int) y, b.getX(), b.getRight());
+        g.setColour (Colours::black.withAlpha (0.10f));
+        for (float y = b.getY() + 0.75f; y < b.getBottom(); y += 3.0f) g.drawHorizontalLine ((int) y, b.getX(), b.getRight());
+    }
+    g.setColour (Colours::black.withAlpha (0.45f));
+    g.strokePath (logo, PathStrokeType (0.6f));
 }
 
 void HeaderBar::resized()

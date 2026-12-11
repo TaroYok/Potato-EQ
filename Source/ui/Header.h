@@ -37,6 +37,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     std::function<void()> onPresets, onSettings, onAutoEq, onSaveAs;
+    float glow = 0.0f;   // neon light x pump, set by the editor; tints the logo's metal
     juce::Rectangle<int> presetBounds() const { return presetBtn.getBounds(); }
     juce::Rectangle<int> cogBounds() const { return cog.getBounds(); }
     juce::Rectangle<int> autoEqBounds() const { return autoEq.getBounds(); }
