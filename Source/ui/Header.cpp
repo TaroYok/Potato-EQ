@@ -217,8 +217,32 @@ void HeaderBar::timerCallback()
 
 void HeaderBar::paint (Graphics& g)
 {
-    g.setColour (neon::text); g.setFont (neon::font (18.0f, true));
-    g.drawText ("Potato EQ", 104, 0, 200, getHeight(), Justification::centredLeft);
+    // Embossed brushed-metal wordmark: dark drop below, light lip above, chrome gradient face.
+    GlyphArrangement ga;
+    ga.addFittedText (neon::font (25.0f, true), "Potato EQ", 102.0f, 0.0f, 300.0f, (float) getHeight(), Justification::centredLeft, 1);
+    Path p; ga.createPath (p);
+    const auto b = p.getBounds();
+
+    // depth: a stack of dark copies below/right, then a bright lip above/left
+    for (float d = 3.0f; d >= 1.0f; d -= 1.0f)
+    {
+        g.setColour (Colours::black.withAlpha (0.30f + 0.15f * (3.0f - d)));
+        g.fillPath (p, AffineTransform::translation (d * 0.4f, d));
+    }
+    g.setColour (Colours::white.withAlpha (0.55f));
+    g.fillPath (p, AffineTransform::translation (-0.4f, -1.0f));
+
+    ColourGradient metal (Colour (0xffffffff), 0.0f, b.getY(), Colour (0xffe9dcff), 0.0f, b.getBottom(), false);
+    metal.addColour (0.30, Colour (0xffd9d6e4));
+    metal.addColour (0.52, Colour (0xff8a8499));
+    metal.addColour (0.54, Colour (0xff4a4458));   // hard horizon of the chrome
+    metal.addColour (0.70, Colour (0xff9b8cbf));
+    metal.addColour (0.88, Colour (0xffc9a6ff));   // neon violet reflected in the lower half
+    g.setGradientFill (metal);
+    g.fillPath (p);
+
+    g.setColour (Colours::black.withAlpha (0.55f));
+    g.strokePath (p, PathStrokeType (0.7f));
 }
 
 void HeaderBar::resized()
