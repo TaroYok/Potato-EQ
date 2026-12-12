@@ -439,7 +439,8 @@ Point<float> EqDisplay::nodePosition (const arc::BandSettings& b) const
     if (arc::typeIsTilt (b.type)) y = 0.0;
     else if (arc::typeHasGain (b.type)) y = b.gainDb * scale;
     else y = jlimit (-displayRange(), displayRange(), arc::designBand (b, 0, fs).magnitudeDb (b.freq, fs));
-    return { xForFreq (b.freq), jlimit (plotArea().getY() + 4, plotArea().getBottom() - 4, yForGain (y)) };
+    const auto a = plotArea();   // keep every node on screen so it can always be grabbed
+    return { jlimit (a.getX() + 4, a.getRight() - 4, xForFreq (b.freq)), jlimit (a.getY() + 4, a.getBottom() - 4, yForGain (y)) };
 }
 
 static bool sameBand (const arc::BandSettings& a, const arc::BandSettings& b)
@@ -1070,7 +1071,8 @@ EqDisplay::NewBand EqDisplay::newBandAt (Point<float> pt) const
     else
     {
         const double scale = jmax (0.01f, proc.apvts.getRawParameterValue (params::id::gainScale)->load() / 100.0f);
-        n.gain = jlimit (-30.0, 30.0, gainForY (pt.y) / scale);
+        const double lim = jmin (30.0, displayRange() / scale);
+        n.gain = jlimit (-lim, lim, gainForY (pt.y) / scale);
     }
     return n;
 }
@@ -1209,14 +1211,15 @@ void EqDisplay::mouseDrag (const MouseEvent& e)
     // relative moves: the node never jumps to the cursor
     const bool freqOnly = e.mods.isCommandDown() && ! placing;   // Ctrl also adds a band, which then moves freely
     if (! grabbing || std::abs (delta.x) > 6.0f)
-        setParamPlain (dragging, "freq", (float) jlimit (10.0, 30000.0, freqForX (xForFreq (dragStartFreq) + delta.x)));
+        setParamPlain (dragging, "freq", (float) jlimit (kLoHz, kHiHz, freqForX (xForFreq (dragStartFreq) + delta.x)));
     if (arc::typeHasGain (s.type) && ! freqOnly)
     {
         const double scale = jmax (0.01f, proc.apvts.getRawParameterValue (params::id::gainScale)->load() / 100.0f);
         const double dbPerPx = displayRange() / (plotArea().getHeight() * 0.46);
         double g = dragStartGain - delta.y * dbPerPx / scale;
-        if (arc::typeIsTilt (s.type)) g = dragStartGain - delta.y * 0.1;
-        setParamPlain (dragging, "gain", (float) jlimit (-30.0, 30.0, g));
+        double lim = jmin (30.0, displayRange() / scale);   // dragging stops at the top and bottom of the display
+        if (arc::typeIsTilt (s.type)) { g = dragStartGain - delta.y * 0.1; lim = 30.0; }   // tilt nodes sit on 0 dB
+        setParamPlain (dragging, "gain", (float) jlimit (-lim, lim, g));
     }
     bands[(size_t) dragging] = proc.bandSettings (dragging);
     repaint();
