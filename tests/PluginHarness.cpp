@@ -861,6 +861,22 @@ int main (int argc, char** argv)
                 disp->mouseDown (mev (from, left, 1, from)); disp->mouseDrag (mev (to, left, 1, from)); disp->mouseUp (mev (to, left, 1, from));
                 check (used() == 2 && p->bandSettings (1).gainDb < -2, "curve pulled down with another band selected", p->bandSettings (1).gainDb, -4);
             }
+            {   // dragging a node past the edges stops at the display, so it can always be grabbed again
+                clear(); click ({ xAt (1000), high });
+                for (float dir : { 1.0f, -1.0f })
+                {
+                    const Point<float> from = disp->bandNodePosition (0), to = from.translated (5000 * dir, -5000 * dir);
+                    disp->mouseMove (mev (from, 0, 0, from)); disp->mouseDown (mev (from, left, 1, from)); disp->mouseDrag (mev (to, left, 1, from)); disp->mouseUp (mev (to, left, 1, from));
+                    const auto b = p->bandSettings (0);
+                    const auto at = disp->bandNodePosition (0);
+                    check (b.freq >= 20.0 && b.freq <= 20000.0 && std::abs (b.gainDb) <= 12.01 && ar.reduced (2).contains (at) && std::abs (b.freq - (dir > 0 ? 20000.0 : 20.0)) < 1.0,
+                           "node dragged past the edge stays on the display (Hz)", b.freq, dir > 0 ? 20000 : 20);
+                    disp->mouseDown (mev (at, left, 1, at)); disp->mouseUp (mev (at, left, 1, at));
+                    check (disp->getSelected() == 0, "and it can be grabbed again", disp->getSelected(), 0);
+                }
+                p->setParam (params::bandId (0, "freq"), 10.0f); pump (60);
+                check (ar.reduced (2).contains (disp->bandNodePosition (0)), "a 10 Hz band set from outside the display is drawn at the edge", disp->bandNodePosition (0).x, ar.getX());
+            }
             // previews
             clear(); click ({ xAt (200), high });
             disp->mouseMove (mev ({ xAt (3000), high }, 0, 0, { xAt (3000), high })); pump (60); shot ("-add-selected");
